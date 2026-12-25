@@ -9,7 +9,7 @@ Files added here carry a SerpentX copyright notice under the same licence.
 
 The changes were made in December 2026. None of them changes the main
 configuration record, which keeps the upstream schema. Their settings sit under storage keys of their
-own (0x40 and 0x42), so stock firmware can be flashed back over the web
+own (0x40, 0x42, 0x43 and 0x44), so stock firmware can be flashed back over the web
 UI or USB without losing pools, tuning or network settings. Stock firmware
 ignores those keys, and so does its factory reset: a stock factory reset
 leaves them stored, and they come back if this build is flashed again.

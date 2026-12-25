@@ -1,10 +1,47 @@
-# Firmware workspace
+# Braiins Forge Axe Quad Pool Firmware
 
-> **Modified version.** This is the SerpentX fork of the Braiins firmware
-> workspace, changed in December 2026: RGB ring control, a dashboard error
-> rate, an opt-in error guard, a 1250 mV voltage cap, regulator protection,
-> regulator readings, and mining up to four pools at once at a set share.
-> See `SERPENTX.md`.
+Firmware for the Braiins Forge Axe that mines up to four pools at the
+same time. You choose how much of the work each pool gets, and the
+dashboard shows each pool's hashrate and shares as it runs.
+
+> **Modified version.** This is the SerpentX fork of the Braiins
+> `forge-micro` firmware, changed in December 2026. Every change is listed
+> in [`SERPENTX.md`](SERPENTX.md).
+
+## What it adds
+
+- **Two, three or four pools at once.** Pick a mode on the Pools page, then
+  set each pool's share with a slider or type a number. "One pool at a time"
+  still works the stock way, with the other pools as backups.
+- **A card for every pool on the dashboard:** its target and live share,
+  hashrate, accepted and rejected shares, difficulty and reconnects, plus a
+  line per pool on the hashrate chart.
+- **Share changes without dropping connections.** Changing only the shares
+  keeps every pool connected. Changing one pool's address reconnects only
+  that pool.
+- **RGB ring control**, an **error rate** on the dashboard, an opt-in
+  **error guard** that steps the clock down when errors climb, a **1250 mV**
+  voltage cap, and **voltage regulator protection** and readings.
+
+On a Forge Axe at 875 MHz, every split tested landed within half a point of
+its target, with no rejected shares and the same hashrate as one pool.
+
+## Installing
+
+Build the update file with `nix build .#forge-axe-image` (see
+[`docs/SETUP.md`](docs/SETUP.md)). Then, on the miner's web page, open
+Configuration > System > Firmware update, choose the `.bin` file and upload
+it. The miner restarts on the new firmware and keeps its pools, tuning and
+network settings.
+
+To go back to the official firmware, upload the official image the same
+way. Your settings carry over, except that stock firmware lowers a voltage
+above 1200 mV to 1200 mV and does not use pool 4. See "Going back to stock"
+in [`SERPENTX.md`](SERPENTX.md) before you do.
+
+## The upstream workspace
+
+The rest of this file is the upstream Braiins README.
 
 Bare-metal Rust miner firmware. The product boards are the Braiins
 Forge Miner x4 (`firmware/hashnode`), an RP2350B driving a 4-chip
@@ -18,7 +55,7 @@ polls `/api/info` and renders uptime, DHCP-assigned IP, current
 hashrate from the on-board BM13xx ASIC via the `ubos-mining` driver,
 on-board temperature, fan speed and PWM duty, and UTC time via NTP.
 
-## Naming
+### Naming
 
 This repository has two names. On our GitLab instance it is `ubos-main`.
 A push mirror publishes it on GitHub as `forge-micro`. Both names are
@@ -28,7 +65,7 @@ No other file names either one. Prose in this tree calls it the firmware
 workspace, and calls the private repository that consumes it the internal
 repository.
 
-## Start here
+### Start here
 
 Docs live in `docs/`:
 
