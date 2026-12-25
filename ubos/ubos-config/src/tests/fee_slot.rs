@@ -44,7 +44,9 @@ rusty_fork_test! {
         if DEVFEE {
             return;
         }
-        assert_eq!(POOL_SLOTS, MAX_POOLS);
+        // `SerpentX`: with the fee off, the fourth seat runs pool 4, which
+        // stays empty until the operator sets it.
+        assert_eq!(POOL_SLOTS, MAX_POOLS + 1);
         assert_eq!(FeeSlot::last_of(FEE, FOUR_SESSIONS), None);
         let (runner, handle) = Handle::take();
         runner.publish(default_config());

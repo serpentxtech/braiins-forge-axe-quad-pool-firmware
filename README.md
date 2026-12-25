@@ -2,8 +2,9 @@
 
 > **Modified version.** This is the SerpentX fork of the Braiins firmware
 > workspace, changed in December 2026: RGB ring control, a dashboard error
-> rate, an opt-in error guard, a 1250 mV voltage cap, regulator protection
-> and regulator readings. See `SERPENTX.md`.
+> rate, an opt-in error guard, a 1250 mV voltage cap, regulator protection,
+> regulator readings, and mining up to four pools at once at a set share.
+> See `SERPENTX.md`.
 
 Bare-metal Rust miner firmware. The product boards are the Braiins
 Forge Miner x4 (`firmware/hashnode`), an RP2350B driving a 4-chip

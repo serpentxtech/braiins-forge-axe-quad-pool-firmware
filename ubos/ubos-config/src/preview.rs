@@ -216,6 +216,19 @@ impl<S: Storage> Context<'_, S> {
         info!("config: error guard updated");
     }
 
+    /// `SerpentX`: store pool 4 and put it in force, then bump the
+    /// generation: its session reads the slot again, and the weights
+    /// watcher hands the scheduler its share. A failed store still puts it
+    /// in force, until the next boot.
+    async fn set_extra_pool(&mut self, entry: Option<crate::PoolEntry>) {
+        if !crate::extra_pool::store(entry.as_ref(), &mut self.storage).await {
+            warn!("config: pool 4 store failed, in force until reboot only");
+        }
+        crate::extra_pool::publish(entry);
+        crate::bump_generation();
+        info!("config: pool 4 updated");
+    }
+
     /// Move the committed fixed tuning from `from` to `to`, when it still
     /// holds `from`; see [`Message::GuardFixedFrequency`].
     async fn guard_fixed_frequency(
@@ -292,6 +305,7 @@ impl<S: Storage> State<Context<'_, S>> for Settled {
             Message::Downgrade(staged) => context.downgrade(staged).await,
             Message::SetLighting(lighting) => context.set_lighting(lighting).await,
             Message::SetErrorGuard(guard) => context.set_error_guard(guard).await,
+            Message::SetExtraPool(entry) => context.set_extra_pool(entry).await,
             Message::GuardFixedFrequency { from, to } => {
                 context.guard_fixed_frequency(from, to).await;
             }
@@ -372,6 +386,10 @@ impl Pending {
             }
             Message::SetErrorGuard(guard) => {
                 context.set_error_guard(guard).await;
+                PendingNext::Stay(self)
+            }
+            Message::SetExtraPool(entry) => {
+                context.set_extra_pool(entry).await;
                 PendingNext::Stay(self)
             }
             Message::GuardFixedFrequency { from, to } => {

@@ -38,7 +38,7 @@ use stratum_client::{
     NtimeRoll, PoolConnector, RECONNECT_DELAY, SESSION_REJECTED_DELAY, SOCKET_TIMEOUT,
     STRATUM_TCP_BUFFER_SIZE, SessionError, SessionExtension, StratumState,
 };
-use ubos_logging::{Debug2Format, info, warn};
+use ubos_logging::{Debug2Format, debug, info, warn};
 
 /// The default for each board's `POOL_SLOTS`. A RAM-constrained board
 /// chooses fewer, and a board with a fee pool `ubos_config::POOL_SLOTS`,
@@ -319,14 +319,32 @@ pub async fn run_stratum_session<const N: usize>(
             }
             Timer::after(delay).await;
         };
+        // `SerpentX`: a config change ends the session only when this
+        // slot's connection changed. A weight-only edit, the split on the
+        // Pools page, keeps it: the scheduler picks the new weights up on
+        // its own, and four pools reconnecting at once costs shares.
+        let endpoint_changed = async {
+            loop {
+                config_generation.changed().await;
+                match config.pool_slot(slot).await {
+                    Some(next) if next.same_endpoint(&entry) => {
+                        debug!(
+                            "stratum-client: pool {} config changed, connection unchanged, session kept",
+                            slot
+                        );
+                    }
+                    _ => break,
+                }
+            }
+        };
         if matches!(
             select3(
                 one_session,
-                config_generation.changed(),
+                endpoint_changed,
                 handle.push_counters_periodically(),
             )
             .await,
-            Either3::Second(_)
+            Either3::Second(())
         ) {
             info!("stratum-client: pool {} config changed, reconnecting", slot);
         }

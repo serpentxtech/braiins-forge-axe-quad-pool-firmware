@@ -177,6 +177,11 @@ ubos_rp::cpu_load_task!(2);
 
 ubos_mining::miner_metrics_task!(POOL_SLOTS);
 
+// `SerpentX`: stock never wired this task on this board, so the pool
+// weights a save stores never reached the chain's scheduler and every
+// split mined as failover. The other boards spawn it the same way.
+ubos_mining::pool_weights_task!(&mining::CHAINS);
+
 #[cfg(feature = "display")]
 type OledDisplay = Sh1106<
     ExclusiveDevice<Spi<'static, SPI1, Async>, Output<'static>, embedded_hal_bus::spi::NoDelay>,
@@ -647,6 +652,7 @@ async fn boot(spawner: Spawner) {
     )));
 
     spawner.spawn(unwrap!(miner_metrics_task(handles.mining)));
+    spawner.spawn(unwrap!(pool_weights_task(handles.config)));
 
     // The error rate compares valid shares with the work the chips of
     // `CHIP` should do at their clock.

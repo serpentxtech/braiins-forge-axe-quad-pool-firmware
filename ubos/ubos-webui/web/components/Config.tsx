@@ -27,7 +27,18 @@ interface Tab {
 }
 
 const TABS: Tab[] = [
-  { key: 'pools', label: 'Pools', render: (p) => <ConfigPools pools={p.config?.pool || []} fee={p.config?.fee} feePermille={p.config?.fee_permille} /> },
+  {
+    key: 'pools',
+    label: 'Pools',
+    render: (p) => (
+      <ConfigPools
+        pools={p.config?.pool || []}
+        extraPool={p.config?.extra_pool}
+        fee={p.config?.fee}
+        feePermille={p.config?.fee_permille}
+      />
+    ),
+  },
   {
     key: 'temperature',
     label: 'Temperature',

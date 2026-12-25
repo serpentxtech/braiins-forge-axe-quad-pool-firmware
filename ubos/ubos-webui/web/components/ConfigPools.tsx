@@ -2,6 +2,20 @@ import { useState } from 'preact/hooks';
 import type { TargetedEvent } from 'preact';
 import { saveConfig } from '../lib/api';
 import { toast } from '../lib/toast';
+import {
+  POOL_COLORS,
+  evenShares,
+  modeName,
+  modeOf,
+  packPools,
+  presetShares,
+  rebalance,
+  sharesOf,
+  validateShares,
+  withShare,
+  withoutShare,
+} from '../lib/split';
+import type { PoolMode, Shares } from '../lib/split';
 import type { PoolConfig, PoolProtocol } from '../lib/types';
 
 const ADDR_RE = /^([^:/]+)(?::(\d+))?$/;
@@ -35,8 +49,10 @@ function parseUrl(url: string): Parsed {
   };
 }
 
+const BLANK: Slot = { url: '', user: '', pass: '' };
+
 function initSlot(pool: PoolConfig | null | undefined): Slot {
-  if (!pool) return { url: '', user: '', pass: '' };
+  if (!pool) return { ...BLANK };
   const sv2 = pool.protocol && 'Sv2' in pool.protocol ? pool.protocol.Sv2 : undefined;
   const sv1 = pool.protocol && 'Sv1' in pool.protocol ? pool.protocol.Sv1 : undefined;
   const proto = sv2 ? 'stratum2+tcp' : 'stratum+tcp';
@@ -51,6 +67,8 @@ function initSlot(pool: PoolConfig | null | undefined): Slot {
 
 export interface ConfigPoolsProps {
   pools: (PoolConfig | null)[];
+  /** SerpentX: pool 4; undefined on a board without the fourth seat. */
+  extraPool?: PoolConfig[];
   /** The board's fee pool, shown read-only after the operator's rows. */
   fee?: PoolConfig | null;
   /** The share the fee slot takes, in thousandths, shown on its row. */
@@ -62,109 +80,367 @@ interface PoolPatch {
   port: number;
   user: string;
   protocol: PoolProtocol;
+  /** SerpentX: sent on every save, so a save keeps the split; 0 is backup only. */
+  weight: number;
 }
 
-export default function ConfigPools({ pools, fee, feePermille }: ConfigPoolsProps) {
-  const [slots, setSlots] = useState(() => [0, 1, 2].map((i) => initSlot(pools[i])));
+/** The entry a row saves as, or the message that says what is wrong with it. `null` is an empty row. */
+function entryOf(slot: Slot): PoolPatch | string | null {
+  if (!slot.url.trim()) return null;
+  const parsed = parseUrl(slot.url);
+  const match = parsed.hostport.match(ADDR_RE);
+  if (!match) return 'This does not look like a pool address. It should read like stratum+tcp://pool.example.com:3333';
+  const port = match[2] ? +match[2] : DEFAULT_PORT;
+  if (port < 1 || port > 65535) return 'The port after the colon must be from 1 to 65535';
+  let protocol: PoolProtocol;
+  if (parsed.sv2) {
+    let pool_pubkey: string | null = null;
+    if (parsed.key) {
+      if (!PUBKEY_RE.test(parsed.key)) return 'The pool key after the last / is not valid base58';
+      pool_pubkey = parsed.key;
+    }
+    protocol = { Sv2: { pool_pubkey } };
+  } else {
+    protocol = { Sv1: { password: slot.pass || null } };
+  }
+  return { host: match[1], port, user: slot.user || '', protocol, weight: 0 };
+}
+
+const MODES: { mode: PoolMode; text: string }[] = [
+  { mode: 1, text: 'Mines the first pool. The next one takes over only if it goes down.' },
+  { mode: 2, text: 'Splits the work between two pools, both mining at once.' },
+  { mode: 3, text: 'Splits the work between three pools at once.' },
+  { mode: 4, text: 'Splits the work between four pools at once.' },
+];
+
+export default function ConfigPools({ pools, extraPool, fee, feePermille }: ConfigPoolsProps) {
+  // SerpentX: a board with the fourth seat states pool 4, even when empty.
+  const seats: 3 | 4 = extraPool !== undefined ? 4 : 3;
+  const loaded = [...[0, 1, 2].map((i) => pools[i] ?? null), ...(seats === 4 ? [extraPool?.[0] ?? null] : [])];
+  // Only the rows that hold a pool are shown, at least one; "Add a pool" opens more.
+  const shown = Math.max(
+    1,
+    loaded.reduce((last, pool, i) => (pool ? i + 1 : last), 0)
+  );
+  const [slots, setSlots] = useState<Slot[]>(() => loaded.slice(0, shown).map(initSlot));
+  const [shares, setShares] = useState<Shares>(() => {
+    const loadedShares = sharesOf(loaded.slice(0, shown).map((pool) => pool?.weight ?? 0));
+    return loadedShares.filter((share) => share !== null).length < 2 ? loadedShares.map(() => null) : loadedShares;
+  });
+  // The number box being typed in; the split moves when the typing ends.
+  const [typing, setTyping] = useState<{ row: number; text: string } | null>(null);
+
+  const mode = modeOf(shares.map((share) => share ?? 0));
+  const split = mode > 1;
+
+  function chooseMode(next: PoolMode): void {
+    const rows = Math.max(slots.length, next);
+    setSlots((prev) => [...prev, ...Array.from({ length: rows - prev.length }, () => ({ ...BLANK }))]);
+    setShares(presetShares(next, rows));
+    setTyping(null);
+  }
 
   function patch(i: number, field: keyof Slot, value: string): void {
     setSlots((prev) => prev.map((slot, idx) => (idx === i ? { ...slot, [field]: value } : slot)));
   }
 
+  function setShare(i: number, value: number): void {
+    setShares((prev) => rebalance(prev, i, value));
+  }
+
+  function commitTyping(): void {
+    if (!typing) return;
+    if (typing.text.trim()) setShare(typing.row, Number(typing.text.trim()));
+    setTyping(null);
+  }
+
+  function move(i: number, by: -1 | 1): void {
+    const j = i + by;
+    if (j < 0 || j >= slots.length) return;
+    const swap = <T,>(list: T[]): T[] => {
+      const next = [...list];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    };
+    setSlots(swap);
+    setShares(swap);
+    setTyping(null);
+  }
+
+  function remove(i: number): void {
+    const nextShares = withoutShare(shares, i).filter((_, idx) => idx !== i);
+    const nextSlots = slots.filter((_, idx) => idx !== i);
+    setSlots(nextSlots.length ? nextSlots : [{ ...BLANK }]);
+    setShares(nextSlots.length ? nextShares : [null]);
+    setTyping(null);
+  }
+
+  function addPool(): void {
+    if (slots.length >= seats) return;
+    setSlots((prev) => [...prev, { ...BLANK }]);
+    setShares((prev) => [...prev, null]);
+  }
+
+  const entries = slots.map(entryOf);
+  const errors = slots.map((_, i): string | null => {
+    const entry = entries[i];
+    if (typeof entry === 'string') return entry;
+    if (entry === null && shares[i] !== null) return `Add a pool address. ${modeName(mode)} needs ${mode} pools.`;
+    return null;
+  });
+  const anyPool = entries.some((entry) => entry !== null && typeof entry !== 'string');
+
   async function save(event: TargetedEvent<HTMLFormElement, SubmitEvent>): Promise<void> {
     event.preventDefault();
-    // Row order is the priority: the board mines the first pool and fails over down the list.
-    const pool: PoolPatch[] = [];
-    for (let i = 0; i < 3; i++) {
-      const slot = slots[i];
-      const parsed = parseUrl(slot.url);
-      if (!parsed.hostport) continue;
-      const match = parsed.hostport.match(ADDR_RE);
-      if (!match) {
-        toast.err(`Invalid pool ${i + 1} address`);
-        return;
-      }
-      const host = match[1];
-      const port = match[2] ? +match[2] : DEFAULT_PORT;
-      const user = slot.user || '';
-      let protocol: PoolProtocol;
-      if (parsed.sv2) {
-        let pool_pubkey: string | null = null;
-        if (parsed.key) {
-          if (!PUBKEY_RE.test(parsed.key)) {
-            toast.err(`Pool ${i + 1}: the pubkey in the URL is not valid base58`);
-            return;
-          }
-          pool_pubkey = parsed.key;
-        }
-        protocol = { Sv2: { pool_pubkey } };
-      } else {
-        protocol = { Sv1: { password: slot.pass || null } };
-      }
-      pool.push({ host, port, user, protocol });
+    // A share still being typed counts: Enter or the Save button ends the typing.
+    let current = shares;
+    if (typing?.text.trim()) current = rebalance(shares, typing.row, Number(typing.text.trim()));
+    setShares(current);
+    setTyping(null);
+    const firstError = errors.findIndex((error) => error !== null);
+    if (firstError >= 0) {
+      toast.err(`Pool ${firstError + 1}: ${errors[firstError]}`);
+      return;
     }
-    await saveConfig({ pool });
+    if (!anyPool) {
+      toast.err('Add at least one pool address');
+      return;
+    }
+    const shareError = validateShares(current);
+    if (shareError) {
+      toast.err(shareError);
+      return;
+    }
+    // Row order is the priority: one pool at a time mines the first and
+    // fails over down the list. SerpentX: a split mines the pools with a
+    // share at once, and the rest are backups in that order.
+    const rows = entries.map((entry, i) =>
+      entry === null || typeof entry === 'string' ? null : { ...entry, weight: current[i] ?? 0 }
+    );
+    const { pool, extra } = packPools(rows, seats);
+    await saveConfig(extra === undefined ? { pool } : { pool, extra_pool: extra });
+  }
+
+  function roleOf(i: number): string {
+    if (split) return shares[i] !== null ? `Mining · ${shares[i]} %` : 'Backup';
+    return i === 0 ? 'Mines first' : `Backup ${i}`;
   }
 
   return (
     <>
       <h2 class="cfgTitle">Pools</h2>
       <form onSubmit={save}>
-        <div class="poolTable">
-          <div class="poolHead">
-            <span>Pool URL</span>
-            <span>Username</span>
-            <span>Password</span>
+        <section class="psec">
+          <h3>1. How should the miner use your pools?</h3>
+          <div class="poolModes" role="radiogroup" aria-label="Pool mode">
+            {MODES.map(({ mode: option, text }) => {
+              const unavailable = option > seats;
+              return (
+                <label class={'poolModeCard' + (mode === option ? ' on' : '') + (unavailable ? ' off' : '')} key={option}>
+                  <input
+                    type="radio"
+                    name="poolMode"
+                    checked={mode === option}
+                    disabled={unavailable}
+                    onChange={() => chooseMode(option)}
+                  />
+                  <span class="pmName">{modeName(option)}</span>
+                  <span class="pmText">{unavailable ? 'Not on this board: its fourth connection runs the dev fee.' : text}</span>
+                </label>
+              );
+            })}
           </div>
+        </section>
+
+        <section class="psec">
+          <h3>2. Your pools</h3>
           {slots.map((slot, i) => {
             const parsed = parseUrl(slot.url);
+            const share = shares[i];
+            const error = errors[i];
+            const typed = typing?.row === i ? typing.text : share === null ? '' : String(share);
             return (
-              <div class="poolRow" key={i}>
-                <input
-                  class="poolInp"
-                  value={slot.url}
-                  onInput={(e) => patch(i, 'url', e.currentTarget.value)}
-                  placeholder="stratum2+tcp://host:port/pubkey"
-                />
-                <input
-                  class="poolInp"
-                  value={slot.user}
-                  onInput={(e) => patch(i, 'user', e.currentTarget.value)}
-                  placeholder="Username"
-                />
-                {parsed.sv2 && !parsed.key ? (
-                  <span class="poolTrust">
-                    Trust pool
-                    <br />
-                    (skip authority check)
+              <div
+                class={'pcard' + (share !== null ? ' live' : '') + (error ? ' bad' : '')}
+                key={i}
+                style={{ '--pc': POOL_COLORS[i] }}
+              >
+                <div class="pcHead">
+                  <span class="pcName">Pool {i + 1}</span>
+                  <span class="pcRole">{roleOf(i)}</span>
+                  <span class="pcTools">
+                    <button
+                      type="button"
+                      class="pcTool"
+                      disabled={i === 0}
+                      onClick={() => move(i, -1)}
+                      aria-label={`Move pool ${i + 1} up`}
+                      title="Move up"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      class="pcTool"
+                      disabled={i === slots.length - 1}
+                      onClick={() => move(i, 1)}
+                      aria-label={`Move pool ${i + 1} down`}
+                      title="Move down"
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      class="pcTool"
+                      onClick={() => remove(i)}
+                      aria-label={`Remove pool ${i + 1}`}
+                      title="Remove"
+                    >
+                      ✕
+                    </button>
                   </span>
-                ) : (
-                  // Sv2 carries no password, so its box stays empty and offers no hint.
-                  <input
-                    class="poolInp"
-                    type="password"
-                    value={parsed.sv2 ? '' : slot.pass}
-                    onInput={(e) => patch(i, 'pass', e.currentTarget.value)}
-                    placeholder={parsed.sv2 ? '' : 'Password'}
-                    disabled={parsed.sv2}
-                  />
+                </div>
+                <div class="pcFields">
+                  <div class="fld pcUrl">
+                    <label for={`pool${i}url`}>Pool address</label>
+                    <input
+                      id={`pool${i}url`}
+                      class="poolInp"
+                      value={slot.url}
+                      onInput={(e) => patch(i, 'url', e.currentTarget.value)}
+                      placeholder="stratum+tcp://pool.example.com:3333"
+                    />
+                    <small class="pcHint">
+                      From your pool's "connect" page. Port 3333 is used when none is given. A Stratum V2 pool
+                      reads stratum2+tcp://host:port/pubkey.
+                    </small>
+                  </div>
+                  <div class="fld">
+                    <label for={`pool${i}user`}>Worker name</label>
+                    <input
+                      id={`pool${i}user`}
+                      class="poolInp"
+                      value={slot.user}
+                      onInput={(e) => patch(i, 'user', e.currentTarget.value)}
+                      placeholder="wallet-or-account.worker"
+                    />
+                    <small class="pcHint">Usually your account name or wallet address, then a dot and a name for this miner.</small>
+                  </div>
+                  <div class="fld">
+                    <label for={`pool${i}pass`}>Password</label>
+                    {parsed.sv2 && !parsed.key ? (
+                      <span class="poolTrust">Trust pool (skip authority check)</span>
+                    ) : (
+                      // Sv2 carries no password, so its box stays empty and offers no hint.
+                      <input
+                        id={`pool${i}pass`}
+                        class="poolInp"
+                        type="password"
+                        value={parsed.sv2 ? '' : slot.pass}
+                        onInput={(e) => patch(i, 'pass', e.currentTarget.value)}
+                        placeholder={parsed.sv2 ? '' : 'x'}
+                        disabled={parsed.sv2}
+                      />
+                    )}
+                    <small class="pcHint">
+                      {parsed.sv2 ? 'Stratum V2 pools use no password.' : 'Most pools accept anything. Leave it blank if unsure.'}
+                    </small>
+                  </div>
+                </div>
+                {share !== null && (
+                  <div class="pcShare">
+                    <label for={`pool${i}share`}>Share of the work</label>
+                    <input
+                      id={`pool${i}share`}
+                      type="range"
+                      min={1}
+                      max={100 - (mode - 1)}
+                      value={share}
+                      onInput={(e) => setShare(i, Number(e.currentTarget.value))}
+                      aria-label={`Pool ${i + 1} share in percent`}
+                    />
+                    <span class="pcPct">
+                      <input
+                        class="poolInp"
+                        inputMode="numeric"
+                        value={typed}
+                        onInput={(e) => setTyping({ row: i, text: e.currentTarget.value })}
+                        onBlur={commitTyping}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitTyping();
+                          }
+                        }}
+                        aria-label={`Pool ${i + 1} share, typed in percent`}
+                      />
+                      %
+                    </span>
+                    <button type="button" class="linkBtn" onClick={() => setShares(withoutShare(shares, i))}>
+                      Make it a backup
+                    </button>
+                  </div>
                 )}
+                {share === null && split && (
+                  <p class="pcBackup">
+                    Backup: mines only when every pool with a share is down.{' '}
+                    <button type="button" class="linkBtn" onClick={() => setShares(withShare(shares, i))}>
+                      Give it a share
+                    </button>
+                  </p>
+                )}
+                {error && <p class="pcErr">{error}</p>}
               </div>
             );
           })}
+          {slots.length < seats && (
+            <button type="button" class="pcAdd" onClick={addPool}>
+              + Add a pool
+            </button>
+          )}
           {fee && (
-            <div class="poolRow">
-              <input class="poolInp" value={initSlot(fee).url} disabled />
-              <input class="poolInp" value={fee.user} disabled />
-              <span class="poolTrust">
-                Dev fee{feePermille != null && ` ${feePermille / 10} %`}
-                <br />
-                (fixed share, not editable)
-              </span>
+            <div class="pcard fee">
+              <div class="pcHead">
+                <span class="pcName">Dev fee</span>
+                <span class="pcRole">{feePermille != null && `${feePermille / 10} % `}fixed share, not editable</span>
+              </div>
+              <div class="pcFields">
+                <input class="poolInp" value={initSlot(fee).url} disabled />
+                <input class="poolInp" value={fee.user} disabled />
+              </div>
             </div>
           )}
-        </div>
-        <button type="submit">Save</button>
+        </section>
+
+        {split && (
+          <section class="psec">
+            <h3>3. Check the split</h3>
+            <div class="splitBar" aria-hidden="true">
+              {shares.map((share, i) =>
+                share === null ? null : (
+                  <span key={i} style={{ flexGrow: share, background: POOL_COLORS[i] }}>
+                    {share >= 12 ? `Pool ${i + 1} · ${share} %` : `${share} %`}
+                  </span>
+                )
+              )}
+            </div>
+            <p class="poolTotal ok">Adds up to 100 %</p>
+            <button
+              type="button"
+              class="linkBtn"
+              onClick={() => setShares(evenShares(shares.map((share) => share !== null)))}
+            >
+              Split evenly
+            </button>
+          </section>
+        )}
+
+        <p class="poolNote">
+          {split
+            ? 'Every pool with a share mines at the same time and gets that part of the work. Changing only the shares keeps every pool connected.'
+            : 'The miner mines the first pool and moves down the list only when it cannot reach it. Use the arrows to change the order.'}
+        </p>
+        <button type="submit">Save pools</button>
       </form>
     </>
   );

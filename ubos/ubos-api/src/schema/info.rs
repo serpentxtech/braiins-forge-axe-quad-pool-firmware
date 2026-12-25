@@ -171,6 +171,10 @@ pub struct ApiPoolStats {
     pub difficulty: u64,
     /// Times the connection to the pool was opened again.
     pub reconnects: u32,
+    /// `SerpentX`: the difficulty-1 chip shares the scheduler credited to
+    /// this slot since boot, over every chain. The change between two
+    /// reads is the slot's share of the hashrate in that time.
+    pub work: u64,
 }
 
 impl From<stratum_client::metrics::PoolMetricsSnapshot> for ApiPoolStats {
@@ -180,6 +184,7 @@ impl From<stratum_client::metrics::PoolMetricsSnapshot> for ApiPoolStats {
             rejected: snapshot.shares_rejected,
             difficulty: snapshot.difficulty.get(),
             reconnects: snapshot.reconnects,
+            work: 0,
         }
     }
 }

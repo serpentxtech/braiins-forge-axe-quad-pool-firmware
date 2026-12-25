@@ -42,7 +42,7 @@ use ubos_mining::stats::ChainPresence;
 
 /// Pinned exactly, so a field addition that still fits the buffer is
 /// noticed here.
-const WORST_CASE_INFO_BODY_LEN: usize = 2796;
+const WORST_CASE_INFO_BODY_LEN: usize = 2908;
 
 /// A `&'static str` of `len` copies of `text`. [`ApiInfo`] takes
 /// `&'static str`, and a leak in a test costs nothing.
@@ -100,6 +100,7 @@ fn api_info_body_fits_in_buffer() {
                 rejected: u64::MAX,
                 difficulty: u64::MAX,
                 reconnects: u32::MAX,
+                work: u64::MAX,
             },
             ubos_config::POOL_SLOTS,
         )
@@ -149,7 +150,7 @@ fn api_info_body_fits_in_buffer() {
     let max_u8 = u8::MAX;
     let pool_stats = std::vec![
         std::format!(
-            "{{\"accepted\":{max_u64},\"rejected\":{max_u64},\"difficulty\":{max_u64},\"reconnects\":{max_u32}}}",
+            "{{\"accepted\":{max_u64},\"rejected\":{max_u64},\"difficulty\":{max_u64},\"reconnects\":{max_u32},\"work\":{max_u64}}}",
             max_u64 = u64::MAX,
             max_u32 = u32::MAX,
         );
@@ -305,9 +306,9 @@ fn filled<const N: usize>() -> heapless::String<N> {
 }
 
 /// Pinned exactly, so a field addition that still fits the buffer is
-/// noticed here. The probe carries the `fee` entry whatever the build's
-/// switch, so the pin holds in both states.
-const WORST_CASE_BODY_LEN: usize = 2617;
+/// noticed here. The probe carries the `fee` entry and pool 4 whatever
+/// the build's switch, so the pin holds in both states.
+const WORST_CASE_BODY_LEN: usize = 3106;
 
 #[test]
 fn config_response_body_fits_in_buffer() {
@@ -353,6 +354,11 @@ fn config_response_body_fits_in_buffer() {
 
     let update = ubos_config::ConfigUpdate {
         pool: Some(pool),
+        // `SerpentX`: a build carries pool 4 or the fee, never both; the
+        // probe carries both so the pin holds in either state.
+        extra_pool: Some(
+            heapless::Vec::from_slice(core::slice::from_ref(&pool_entry)).expect("one fits"),
+        ),
         fee: Some(pool_entry),
         fee_permille: Some(ubos_config::MAX_FEE_PERMILLE),
         thermal: Some(ubos_config::ThermalConfig {

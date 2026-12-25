@@ -82,11 +82,13 @@ const CONFIG_ACK_BODY: &[u8] = b"{\"ok\":true}";
 ///
 /// The widest [`ubos_config::ConfigUpdate`] snapshot the buffer has to
 /// hold — the operator's three pool slots plus the fee entry and its
-/// share the view carries beside them, each entry with 128-byte host
+/// share the view carries beside them, and `SerpentX`'s pool 4 (a build
+/// carries the fee or pool 4, never both, so this is above any real
+/// body), each entry with 128-byte host
 /// and user strings and an
 /// SV1 password, a static `network` mode with three resolvers and a
 /// 32-byte hostname, a 32-byte `api` username and password, and every
-/// numeric field at its longest decimal form — serializes to 2617
+/// numeric field at its longest decimal form: serializes to 3106
 /// bytes. The SV1 password is what makes a pool slot
 /// widest: 128 bytes of string outruns the SV2 key, which travels as a
 /// base58check string rather than as a JSON number array. That total
@@ -98,7 +100,7 @@ const CONFIG_ACK_BODY: &[u8] = b"{\"ok\":true}";
 /// `config_response_body_fits_in_buffer` in `tests/rest.rs` builds the
 /// snapshot and pins its length exactly, so the figure quoted here
 /// cannot drift, and it fails outright if a field addition pushes the
-/// body past this buffer. 3072 bytes covers it with margin while
+/// body past this buffer. 3584 bytes covers it with margin while
 /// keeping the stack budget predictable. A body that outgrows the
 /// buffer is caught rather than truncated: `to_slice` returns `Err` and
 /// the handler answers 500.
@@ -108,7 +110,7 @@ const CONFIG_ACK_BODY: &[u8] = b"{\"ok\":true}";
 /// multiply by `HttpPoolSizes::http` for concurrent
 /// connections. If you increase this constant, audit task-stack sizing for
 /// all ubos-api consumers.
-const CONFIG_RESPONSE_BUFFER_SIZE: usize = 3072;
+const CONFIG_RESPONSE_BUFFER_SIZE: usize = 3584;
 
 /// `GET /api/lighting` and `/api/error-guard` bodies:
 /// a few short fields, well under this.
@@ -229,9 +231,16 @@ impl RestApiService {
                 .map(Temperature::celsius_i32),
             pool_stats: (0..ubos_config::POOL_SLOTS)
                 .map(|slot| {
-                    self.stratum
+                    let mut stats = self
+                        .stratum
                         .pool(slot)
-                        .map_or_else(ApiPoolStats::default, ApiPoolStats::from)
+                        .map_or_else(ApiPoolStats::default, ApiPoolStats::from);
+                    // `SerpentX`: the chip work this slot was given.
+                    stats.work = chains
+                        .iter()
+                        .map(|chain| chain.pool_shares.get(slot).map_or(0, |shares| shares.get()))
+                        .sum();
+                    stats
                 })
                 .collect(),
             pools: self.stratum.pool_alive_bitmap(),
@@ -493,11 +502,19 @@ impl Service for RestApiService {
                         .await;
                 }
 
+                // `SerpentX`: pool 4 travels beside the stock list and is
+                // stored apart from it, after the config it joins.
+                let extra_pool = update.extra_pool.take().map(|extra| extra.first().cloned());
                 let mut new_config = current;
                 update.apply(&mut new_config);
                 self.config
                     .send(ubos_config::Message::Update(new_config))
                     .await;
+                if let Some(entry) = extra_pool {
+                    self.config
+                        .send(ubos_config::Message::SetExtraPool(entry))
+                        .await;
+                }
                 write_json_response(connection, Status::OK, CONFIG_ACK_BODY).await
             }
             ("GET", "/api/lighting") => {

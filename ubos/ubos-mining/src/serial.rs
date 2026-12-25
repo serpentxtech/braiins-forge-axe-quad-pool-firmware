@@ -751,6 +751,11 @@ impl Serial {
 
             match select4(cmd_arm, park_arm, tick_arm, result_arm).await {
                 Either4::Third(()) => {
+                    // `SerpentX`: tell the scheduler which slots hold work,
+                    // so the shares of this tick credit only live pools.
+                    let live: [bool; N] =
+                        core::array::from_fn(|i| work_receivers[i].contains_value());
+                    scheduler.note_available(&live);
                     let dispatched = self
                         .dispatch_work(
                             &mut serial,

@@ -632,13 +632,20 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "work": {
+            "description": "`SerpentX`: the difficulty-1 chip shares the scheduler credited to\nthis slot since boot, over every chain. The change between two\nreads is the slot's share of the hashrate in that time.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "accepted",
           "rejected",
           "difficulty",
-          "reconnects"
+          "reconnects",
+          "work"
         ],
         "type": "object"
       },
@@ -686,6 +693,17 @@
               }
             ],
             "description": "Partial cooling update: mode, setpoint, fixed duty and fan floor.\nA missing key leaves the section unchanged. The PID gains are\nfactory-tuned and are not on the wire."
+          },
+          "extra_pool": {
+            "description": "`SerpentX`: pool 4, kept apart from `pool` so the stock list stays\nat three. A missing key leaves it unchanged, an empty array clears\nit. Only a board with the seat runs it.",
+            "items": {
+              "$ref": "#/components/schemas/PoolEntry"
+            },
+            "maxItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "fee": {
             "anyOf": [

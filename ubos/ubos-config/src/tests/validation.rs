@@ -32,6 +32,7 @@ use crate::{
 fn empty_update() -> ConfigUpdate {
     ConfigUpdate {
         pool: None,
+        extra_pool: None,
         fee: None,
         fee_permille: None,
         thermal: None,
@@ -207,6 +208,7 @@ fn config_update_json_round_trip_preserves_weight() {
     pool.push(entry).expect("BUG: pool has capacity");
     let update = ConfigUpdate {
         pool: Some(pool),
+        extra_pool: None,
         ..empty_update()
     };
 

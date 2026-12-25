@@ -19,7 +19,7 @@
 
 //! Commands to the config task.
 
-use crate::{Config, ErrorGuard, LightingConfig, NetworkConfig, StagedConfig};
+use crate::{Config, ErrorGuard, LightingConfig, NetworkConfig, PoolEntry, StagedConfig};
 
 /// A command to the config task. `Update` carries a whole `Config` and
 /// sizes the enum; there is no `alloc` to box it.
@@ -55,6 +55,10 @@ pub enum Message {
     /// Store and put in force the error guard settings. The sender has
     /// validated them.
     SetErrorGuard(ErrorGuard),
+    /// `SerpentX`: store and put in force pool 4, or clear it, then bump
+    /// the generation so its session and the scheduler weights follow.
+    /// The sender has validated it.
+    SetExtraPool(Option<PoolEntry>),
     /// The error guard's step: move a fixed tuning from `from` to `to`,
     /// down or back up, persist and publish it without reconnecting the
     /// pools. Applied only while the committed tuning is fixed at `from`,

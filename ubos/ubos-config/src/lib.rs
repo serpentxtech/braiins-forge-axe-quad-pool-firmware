@@ -87,6 +87,7 @@ pub mod api;
 pub mod board;
 pub mod cooling;
 pub mod error_guard;
+pub mod extra_pool;
 pub mod fee;
 pub mod lighting;
 pub mod miner;
@@ -385,7 +386,17 @@ impl Handle {
             let operator = &current.pool[..fee.slot.min(current.pool.len())];
             return Some(fee.pool.entry(operator));
         }
+        // `SerpentX`: pool 4 runs in the seat after the stock three.
+        if extra_pool::RUNS_EXTRA_POOL && slot == extra_pool::EXTRA_POOL_SLOT {
+            return extra_pool::current();
+        }
         current.pool.get(slot).cloned()
+    }
+
+    /// `SerpentX`: pool 4, or `None`.
+    #[must_use]
+    pub fn extra_pool(&self) -> Option<PoolEntry> {
+        extra_pool::current()
     }
 
     /// The `GET /api/config` body: the current config with the fee entry
@@ -397,6 +408,14 @@ impl Handle {
             let operator = &current.pool[..fee.slot.min(current.pool.len())];
             view.fee = Some(fee.pool.entry(operator));
             view.fee_permille = Some(fee.pool.permille);
+        }
+        // `SerpentX`: pool 4 beside the stock list, on a board with the seat.
+        if extra_pool::RUNS_EXTRA_POOL {
+            let mut extra = heapless::Vec::new();
+            if let Some(entry) = extra_pool::current() {
+                let _ = extra.push(entry);
+            }
+            view.extra_pool = Some(extra);
         }
         view
     }
@@ -537,6 +556,15 @@ pub struct ConfigUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Option<&[PoolEntry]>", length(max = pool::MAX_POOLS)))]
     pub pool: Option<heapless::Vec<PoolEntry, { pool::MAX_POOLS }>>,
+    /// `SerpentX`: pool 4, kept apart from `pool` so the stock list stays
+    /// at three. A missing key leaves it unchanged, an empty array clears
+    /// it. Only a board with the seat runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "Option<&[PoolEntry]>", length(max = 1))
+    )]
+    pub extra_pool: Option<heapless::Vec<PoolEntry, 1>>,
     /// The entry the fee slot runs, which the board states and the
     /// operator cannot edit. `GET` carries it beside the operator's
     /// list, and leaves it out on a board with no fee slot. A `POST`
@@ -615,6 +643,7 @@ impl ConfigUpdate {
         api.password = heapless::String::new();
         Self {
             pool: Some(config.pool.clone()),
+            extra_pool: None,
             fee: None,
             fee_permille: None,
             thermal: Some(config.thermal.clone()),
@@ -645,6 +674,12 @@ impl ConfigUpdate {
             for (slot, entry) in pool.iter().enumerate() {
                 entry.validate(slot)?;
             }
+        }
+        if let Some(extra) = &self.extra_pool {
+            extra_pool::ExtraPool {
+                entry: extra.first().cloned(),
+            }
+            .validate()?;
         }
         if let Some(thermal) = &self.thermal {
             thermal.validate()?;
@@ -834,6 +869,8 @@ pub async fn run<S: Storage>(
     runner.publish(committed.clone());
     runner.publish_lighting(lighting::load(&mut storage).await);
     error_guard::publish(error_guard::load(&mut storage).await);
+    // `SerpentX`: before the sessions start, which read it at their slot.
+    extra_pool::publish(extra_pool::load(&mut storage).await);
     info!("config: started");
 
     preview::run(runner, storage, committed, defaults, info.default_tuning).await
@@ -1169,12 +1206,19 @@ fn log_decode_error<E>(error: &LoadError<E>) {
     }
 }
 
+/// Bump the update generation and return it, so every session reads its
+/// slot again.
+pub(crate) fn bump_generation() -> u32 {
+    let generation = GENERATION_WATCH.try_get().map_or(1, |g| g.wrapping_add(1));
+    GENERATION_WATCH.sender().send(generation);
+    generation
+}
+
 /// Persist, publish and bump the generation.
 async fn apply_update<S: Storage>(runner: &Runner, new: &Config, storage: &mut S) {
     persist(new, storage).await;
     runner.publish(new.clone());
-    let generation = GENERATION_WATCH.try_get().map_or(1, |g| g.wrapping_add(1));
-    GENERATION_WATCH.sender().send(generation);
+    let generation = bump_generation();
     info!("config: applied update, generation {}", generation);
     match &new.miner.tuning {
         Tuning::Fixed(target) => {
@@ -1229,6 +1273,10 @@ async fn factory_reset<S: Storage>(
     if !error_guard::store_baseline(GuardBaseline::default(), storage).await {
         warn!("config: error guard baseline store failed during the factory reset");
     }
+    if !extra_pool::store(None, storage).await {
+        warn!("config: pool 4 store failed during the factory reset");
+    }
+    extra_pool::publish(None);
     runner.publish(config.clone());
     info!("config: factory reset to defaults");
     crate::events::factory_reset();

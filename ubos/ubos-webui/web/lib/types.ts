@@ -49,6 +49,8 @@ export interface PoolStats {
   rejected: number;
   difficulty: number;
   reconnects: number;
+  /** SerpentX: difficulty-1 chip shares the scheduler gave this slot since boot. */
+  work?: number;
 }
 
 export interface Info {
@@ -258,6 +260,8 @@ export interface NetworkConfig {
 /** `GET /api/config`. */
 export interface Config {
   pool: (PoolConfig | null)[];
+  /** SerpentX: pool 4, beside the stock three. Absent on a board without the fourth seat; empty when unset. */
+  extra_pool?: PoolConfig[];
   /** The entry the fee slot runs, stated by the board and ignored on POST. Absent on a board with no fee pool. */
   fee?: PoolConfig | null;
   /** The share of the work the fee slot takes, in thousandths, served with `fee` and ignored on POST. */

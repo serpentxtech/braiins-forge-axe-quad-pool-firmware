@@ -90,6 +90,48 @@ This build's own factory reset clears them.
    `vrm_temp_c`) and on the dashboard. The input voltage under load, against
    the supply's own voltage, shows the loss in the input connector.
    - Code: `ubos/ubos-psu/src/{psu,supply,tps53647,forge_axe,gated}.rs`.
+7. **Mine up to four pools at once.** The Pools page starts with the
+   question of how to use the pools: "One pool at a time" (failover, as
+   stock), "Dual pool", "Three pools" or "Four pools". Each pool is a card
+   with labelled fields and hints. A pool that mines in a split has a slider
+   and a box to type its share in; moving one moves the others, so the shares
+   always add up to 100 %, and none goes below 1 %. Other pools are backups,
+   mined only while no pool with a share has work. Arrows change the order,
+   a bar shows the split, and Save says what is missing before it sends
+   anything. The dashboard has a card per pool, like the board's own stats:
+   its hashrate, its part of the chip work over the last five minutes against
+   its target, accepted and rejected shares, difficulty and reconnects. The
+   hashrate chart draws a line per pool under the total. `/api/info` has a
+   `work` counter per pool (the chip work it was given).
+   Pool 4 is kept in a record of its own (storage key `0x44`) beside the stock
+   list of three, and runs in the session slot a dev-fee build gives the fee
+   pool, which this board does not run. Stock firmware resets the whole config
+   when it meets a list longer than three, so the list itself never grows.
+   `GET /api/config` serves pool 4 as `extra_pool` and `POST` takes it there.
+   Upstream already ran a session per pool and a weighted scheduler, but on
+   this board the split never reached the chips: the web UI never sent a
+   weight, and the Forge Axe firmware never started the task that hands the
+   saved weights to the chain's scheduler, so every pool list mined as plain
+   failover. Both are fixed. Three scheduler
+   changes make the split hold on this board:
+   - A pool that is down no longer pulls the others toward an even split, and
+     is not repaid with a burst of work when it comes back.
+   - The credit clamp spans about 20 work ticks instead of under one, so a
+     small share stays accurate at this board's 6 to 7.5 TH/s (90/10 was
+     delivered as 89/11).
+   - Weights are scaled to a sum of 1000, so any weight the config allows is
+     safe.
+   Saving a new share no longer reconnects the pools: a session restarts only
+   when its host, port, worker, password or protocol changed.
+   - Code: `ubos/ubos-mining/src/{scheduler,serial}.rs`,
+     `ubos/ubos-config/src/pool.rs`, `ubos/ubos-config/src/tests/pool_endpoint.rs`
+     (new), `ubos/ubos-config/src/extra_pool.rs` and its tests (new),
+     `ubos/ubos-config/src/{lib,message,preview}.rs`,
+     `ubos/ubos-api/src/rest.rs` (and its `GET /api/config` buffer, 3072 to
+     3584 bytes), `ubos/ubos-firmware/src/stratum.rs`,
+     `ubos/ubos-webui/web/lib/split.ts` (new),
+     `ubos/ubos-webui/web/components/{Config,ConfigPools,Dashboard}.tsx`,
+     `ubos/ubos-webui/web/lib/store.ts`, `firmware/forge-axe/src/main.rs`.
 
 Per-chip clock trims were tried and removed before release. The reason given
 at the time was that the four chips sit in four series voltage domains. That
@@ -113,9 +155,13 @@ guard), `ubos/ubos-thermal/src/danger.rs`, `ubos/ubos-thermal/Cargo.toml`,
 `ubos/ubos-psu/src/{lib,psu,supply,tps53647,forge_axe,gated}.rs`,
 `ubos/stratum-client/src/metrics.rs` (per-pool counters),
 `ubos/ubos-webui/dev/mock.ts`, `ubos/ubos-webui/src/tests/dashboard.rs`
-(gzip budget 28 KiB to 32 KiB),
-`ubos/ubos-webui/web/components/{Config,Dashboard}.tsx`,
-`ubos/ubos-webui/web/lib/types.ts`, `ubos/ubos-webui/web/styles/index.css`.
+(gzip budget 28 KiB to 36 KiB),
+`ubos/ubos-webui/web/components/{Config,ConfigPools,Dashboard}.tsx`,
+`ubos/ubos-webui/web/lib/{types,store}.ts`, `ubos/ubos-webui/web/styles/index.css`,
+`ubos/ubos-config/src/tests/{fee_slot,validation}.rs`,
+`ubos/ubos-mining/src/{scheduler,serial}.rs`,
+`ubos/ubos-mining/src/tests/scheduler.rs`, `ubos/ubos-config/src/pool.rs`,
+`ubos/ubos-firmware/src/stratum.rs`.
 
 ## Building
 
@@ -128,6 +174,13 @@ Upload the official `forge-axe-v20261130` image under
 Configuration > System > Firmware, or hold BOOT, tap RESET and copy the
 official `.uf2` to the drive that appears. The RP2350 boot ROM cannot be
 overwritten, so the USB path always works.
+
+The pool shares of pools 1 to 3 are stock config, so stock firmware keeps
+mining that split. Stock never reads pool 4, so it drops out; its share goes
+to the other pools by their ratio. A save on the stock Pools page sends no
+shares and sets failover again. Pool 4 stays stored while stock runs, and
+comes back with this firmware. If only one pool has a share by then, the
+board mines one pool at a time, in list order, with pool 4 last.
 
 Stock firmware caps the rail at 1200 mV. A saved voltage above that is
 clamped to 1200 mV on stock, so set the clock to one that is stable at

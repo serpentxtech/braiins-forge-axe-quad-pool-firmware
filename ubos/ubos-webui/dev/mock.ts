@@ -53,11 +53,13 @@ function info() {
     psu_output_ma: 89800,
     vrm_temp_c: 71,
     pool_stats: [
-      { accepted: 4811 + tick, rejected: 3, difficulty: 5739, reconnects: 1 },
-      { accepted: 0, rejected: 0, difficulty: 0, reconnects: 4 },
-      { accepted: 0, rejected: 0, difficulty: 0, reconnects: 0 },
+      // SerpentX: `work` grows 40/30/20/10 to match the split in CONFIG.
+      { accepted: 4811 + tick, rejected: 3, difficulty: 5739, reconnects: 1, work: 1_000_000 + tick * 1140 },
+      { accepted: 3207 + tick, rejected: 1, difficulty: 4096, reconnects: 4, work: 700_000 + tick * 855 },
+      { accepted: 1210 + tick, rejected: 0, difficulty: 1024, reconnects: 0, work: 450_000 + tick * 570 },
+      { accepted: 604 + tick, rejected: 2, difficulty: 8192, reconnects: 2, work: 220_000 + tick * 285 },
     ],
-    pools: 0b001, // slot 0 alive
+    pools: 0b1111, // slots 0 to 3 alive
     net_confirm_seconds: 0,
     running: pauseReason === null,
     paused: pauseReason !== null,
@@ -116,26 +118,47 @@ const CONFIG = {
       port: 3333,
       user: 'worker.001',
       protocol: { Sv1: { password: 'x' } },
-      weight: 1,
+      weight: 40,
     },
     {
       host: 'backup.example.com',
       port: 3333,
       user: 'worker.002',
       protocol: { Sv2: { pool_pubkey: null } },
-      weight: 0,
+      weight: 30,
     },
-    null,
+    {
+      host: 'solo.example.org',
+      port: 3333,
+      user: 'bc1qexample.forge',
+      protocol: { Sv1: { password: null } },
+      weight: 20,
+    },
   ],
-  // The fee pool the board installs, served beside the operator's list.
-  fee: {
-    host: 'fee.example.com',
-    port: 4444,
-    user: 'fee.worker',
-    protocol: { Sv2: { pool_pubkey: null } },
-    weight: 0,
-  },
-  fee_permille: 25,
+  // SerpentX: a board with the fee off runs pool 4 in the fourth seat.
+  // UBOS_MOCK_FEE=1 serves a fee board instead, which has no pool 4.
+  ...(process.env.UBOS_MOCK_FEE === '1'
+    ? {
+        fee: {
+          host: 'fee.example.com',
+          port: 4444,
+          user: 'fee.worker',
+          protocol: { Sv2: { pool_pubkey: null } },
+          weight: 0,
+        },
+        fee_permille: 25,
+      }
+    : {
+        extra_pool: [
+          {
+            host: 'pool4.example.net',
+            port: 4334,
+            user: 'qexample.forge',
+            protocol: { Sv1: { password: 'x' } },
+            weight: 10,
+          },
+        ],
+      }),
   thermal: {
     sample_interval_ms: 1000,
     dangerous_hashboard_temp: 85000,
@@ -250,6 +273,10 @@ export function mockApi(): Middleware {
 
     // Mutating endpoints just acknowledge.
     if (req.method === 'POST' || req.method === 'PATCH') {
+      // SerpentX: log the body so a check can read what a save sent.
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => console.log(`mock ${req.method} ${url} ${body}`));
       send(res, { ok: true });
       return;
     }

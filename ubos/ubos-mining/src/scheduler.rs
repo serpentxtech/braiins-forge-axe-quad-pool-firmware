@@ -33,9 +33,21 @@ mod tests;
 use ubos_config::{DEVFEE, FEE_DEN, MIN_FEE_SLOTS, REPAY_SPACING};
 
 /// Number of shares a clamped credit may lag or lead its zero point
-/// by, expressed as a multiple of the weight sum. Bounds how long a
-/// pool returning from an outage gets repaid before parity resumes.
-const CLAMP_SHARES: i32 = 1000;
+/// by, expressed as a multiple of the weight sum.
+///
+/// `SerpentX`: raised from 1000. One pick feeds a whole 1 s work tick,
+/// about 1425 diff-1 shares on a 6 TH/s board, so a clamp under one
+/// tick bent small splits (90/10 delivered 89/11). This spans about 20
+/// ticks. A down pool is no longer credited (see
+/// [`Scheduler::note_available`]), so the clamp no longer sets how long
+/// a returning pool is repaid.
+const CLAMP_SHARES: i32 = 30_000;
+
+/// `SerpentX`: weights are scaled so their sum is at most this, which
+/// keeps `weight_sum * (CLAMP_SHARES + 1)` far inside `i32` for any
+/// weights config validation allows, and keeps the split's resolution
+/// at a tenth of a percent.
+const WEIGHT_SCALE: u32 = 1000;
 
 /// Fee shares the debt of a [`FeeScheduler`] can lag or lead by: the
 /// same trade [`CLAMP_SHARES`] makes for an operator pool.
@@ -59,6 +71,11 @@ pub trait Scheduler<const N: usize> {
     /// no-op so policy-free implementations and test stubs need
     /// not care.
     fn set_weights(&mut self, _weights: &[u32]) {}
+
+    /// `SerpentX`: tells the scheduler which slots hold work before a
+    /// tick, so a share credits only the pools that could have mined it.
+    /// The default is a no-op for policy-free implementations.
+    fn note_available(&mut self, _available: &[bool; N]) {}
 }
 
 /// Clamped deficit-counter scheduler over `N` pool slots.
@@ -67,13 +84,18 @@ pub trait Scheduler<const N: usize> {
 /// every slot's weight to its credit, then subtracts the weight sum
 /// from the credited slot, so the update is zero-sum and the
 /// delivered share split converges to `weights`. Credits are clamped
-/// to bound how much a slot that returns from an outage is repaid. A
+/// to bound their drift. `SerpentX`: only slots that hold work are
+/// credited, so a slot that returns from an outage is not repaid. A
 /// weight of zero marks a slot as a backup, picked only when no
 /// weighted slot has work available.
 pub struct RatioScheduler<const N: usize> {
     weights: [u32; N],
     credit: [i32; N],
     weight_sum: i32,
+    /// `SerpentX`: the slots that held work at the last tick. Only
+    /// these are credited, so a weighted pool that is down does not
+    /// pull the others toward an even split.
+    live: [bool; N],
 }
 
 impl<const N: usize> RatioScheduler<N> {
@@ -87,6 +109,7 @@ impl<const N: usize> RatioScheduler<N> {
             weights: [0; N],
             credit: [0; N],
             weight_sum: 0,
+            live: [true; N],
         };
         // An empty input truncates to all zero, so this applies the
         // fallback default and derives `weight_sum` through the same
@@ -104,10 +127,23 @@ impl<const N: usize> Default for RatioScheduler<N> {
 
 impl<const N: usize> Scheduler<N> for RatioScheduler<N> {
     fn accumulate_share(&mut self, slot: usize) {
-        for (credit, &weight) in self.credit.iter_mut().zip(&self.weights) {
-            *credit += i32::try_from(weight).expect("weight fits in i32: clamped in set_weights");
+        // `SerpentX`: credit only the weighted slots that could have
+        // mined this share. A share from a backup, or from a slot that
+        // dropped out, moves no credit.
+        if !self.live.get(slot).copied().unwrap_or(false) || self.weights[slot] == 0 {
+            return;
         }
-        self.credit[slot] -= self.weight_sum;
+        let mut live_sum = 0;
+        for ((credit, &weight), &live) in self.credit.iter_mut().zip(&self.weights).zip(&self.live)
+        {
+            if live && weight > 0 {
+                let weight =
+                    i32::try_from(weight).expect("weight fits in i32: clamped in set_weights");
+                *credit += weight;
+                live_sum += weight;
+            }
+        }
+        self.credit[slot] -= live_sum;
 
         let clamp = self.weight_sum * CLAMP_SHARES;
         for credit in &mut self.credit {
@@ -141,27 +177,47 @@ impl<const N: usize> Scheduler<N> for RatioScheduler<N> {
             .position(|(&is_available, &weight)| is_available && weight == 0)
     }
 
+    fn note_available(&mut self, available: &[bool; N]) {
+        self.live = *available;
+    }
+
     fn set_weights(&mut self, weights: &[u32]) {
         // Largest weight a slot may hold without letting
         // `weight_sum * (CLAMP_SHARES + 1)` overflow `i32`; applied to
         // every stored weight, not only their sum, because
         // `accumulate_share` converts each slot's own weight to `i32`
-        // on every share. Config validation already bounds weights to
-        // 100 000, so this saturation is defense in depth against
-        // direct misuse of the method.
+        // on every share. `SerpentX`: weights are scaled to a sum of at
+        // most WEIGHT_SCALE first, so this saturation never binds on a
+        // scaled weight and stays only as defense in depth.
         let max_weight = i64::from(i32::MAX) / i64::from(CLAMP_SHARES + 1);
 
         let mut new_weights = [0u32; N];
         let len = weights.len().min(N);
-        for (dst, &src) in new_weights[..len].iter_mut().zip(&weights[..len]) {
-            let clamped = i64::from(src).min(max_weight);
-            *dst = u32::try_from(clamped).expect("clamped to max_weight, which fits in u32");
-        }
+        new_weights[..len].copy_from_slice(&weights[..len]);
 
         // Post-truncation fallback: a reduced-slot board whose only
         // weighted entry lies beyond its slot count still mines slot 0.
         if N > 0 && new_weights.iter().all(|&weight| weight == 0) {
             new_weights[0] = 1;
+        }
+
+        // `SerpentX`: scale to a sum of at most WEIGHT_SCALE from the raw
+        // weights, keeping the ratio. A weight never rounds to zero, so a
+        // weighted slot stays weighted and a backup stays a backup.
+        let raw_sum: u64 = new_weights.iter().map(|&weight| u64::from(weight)).sum();
+        if raw_sum > u64::from(WEIGHT_SCALE) {
+            for weight in &mut new_weights {
+                if *weight > 0 {
+                    let scaled =
+                        (u64::from(*weight) * u64::from(WEIGHT_SCALE) + raw_sum / 2) / raw_sum;
+                    *weight = u32::try_from(scaled.max(1))
+                        .expect("scaled weight is at most WEIGHT_SCALE");
+                }
+            }
+        }
+        for weight in &mut new_weights {
+            let clamped = i64::from(*weight).min(max_weight);
+            *weight = u32::try_from(clamped).expect("clamped to max_weight, which fits in u32");
         }
 
         let weight_sum_i64: i64 = new_weights.iter().map(|&weight| i64::from(weight)).sum();
@@ -170,8 +226,9 @@ impl<const N: usize> Scheduler<N> for RatioScheduler<N> {
             i32::try_from(weight_sum_i64).expect("clamped to max_weight, which fits in i32");
 
         self.weights = new_weights;
-        // A reweight is a clean slate by design: it coincides with the
-        // stratum sessions restarting on the same config generation.
+        // A reweight is a clean slate by design, so a new split converges
+        // from zero. `SerpentX`: sessions now stay up on a weight-only
+        // change, so this is the only reset that edit causes.
         self.credit = [0; N];
     }
 }
@@ -281,6 +338,10 @@ impl<const N: usize> Scheduler<N> for FeeScheduler<N> {
         Some(pick)
     }
 
+    fn note_available(&mut self, available: &[bool; N]) {
+        self.inner.note_available(available);
+    }
+
     fn set_weights(&mut self, weights: &[u32]) {
         // The debt survives a reweight: an operator who edits the pool
         // list in a loop must not erase the fee.
@@ -310,6 +371,52 @@ pub fn pool_weights(pool: &[ubos_config::PoolEntry]) -> [u32; crate::consts::MAX
     weights
 }
 
+/// `SerpentX`: [`pool_weights`] plus pool 4, whose weight lands in the
+/// slot after the stock list whatever that list's length, because its
+/// session reads that slot. A build whose fee pool holds the seat
+/// ignores pool 4.
+#[must_use]
+pub fn pool_weights_with(
+    pool: &[ubos_config::PoolEntry],
+    extra: Option<&ubos_config::PoolEntry>,
+) -> [u32; crate::consts::MAX_POOL_SLOTS] {
+    let seat = ubos_config::extra_pool::RUNS_EXTRA_POOL
+        .then_some(ubos_config::extra_pool::EXTRA_POOL_SLOT);
+    only_a_split(place_extra_weight(pool_weights(pool), extra, seat))
+}
+
+/// `SerpentX`: weights that make a split, or none. A lone weight is one
+/// pool at a time, mined in list order, as the Pools page and the
+/// dashboard show it; left in place it would send all the work to that
+/// slot, even one the page calls a backup, such as a pool 4 kept through
+/// a trip to stock firmware.
+#[must_use]
+pub fn only_a_split(
+    weights: [u32; crate::consts::MAX_POOL_SLOTS],
+) -> [u32; crate::consts::MAX_POOL_SLOTS] {
+    if weights.iter().filter(|&&weight| weight > 0).count() < 2 {
+        [0; crate::consts::MAX_POOL_SLOTS]
+    } else {
+        weights
+    }
+}
+
+/// Put `extra`'s weight in `seat`, when there is a seat. Apart from
+/// [`pool_weights_with`] so both kinds of build are testable in one.
+#[must_use]
+pub fn place_extra_weight(
+    mut weights: [u32; crate::consts::MAX_POOL_SLOTS],
+    extra: Option<&ubos_config::PoolEntry>,
+    seat: Option<usize>,
+) -> [u32; crate::consts::MAX_POOL_SLOTS] {
+    if let (Some(entry), Some(seat)) = (extra, seat)
+        && let Some(slot) = weights.get_mut(seat)
+    {
+        *slot = entry.weight;
+    }
+    weights
+}
+
 /// Watches the config generation and pushes the mapped pool weights
 /// to every chain in `actors` whenever they actually change.
 ///
@@ -332,7 +439,8 @@ pub async fn run_pool_weights_watcher(
     let mut generation = config.subscribe_generation();
     let mut last_sent: Option<[u32; crate::consts::MAX_POOL_SLOTS]> = None;
     loop {
-        let weights = pool_weights(&config.current().await.pool);
+        let extra = config.extra_pool();
+        let weights = pool_weights_with(&config.current().await.pool, extra.as_ref());
         if last_sent != Some(weights) {
             for actor in actors {
                 actor.set_pool_weights(weights);

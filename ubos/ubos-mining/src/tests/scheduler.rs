@@ -100,7 +100,7 @@ fn outage_catchup_is_bounded() {
     scheduler.set_weights(&[1, 1]);
     // Slot 1 is down long enough for both credits to saturate at
     // the clamp: slot 0 at -CLAMP, slot 1 at +CLAMP.
-    run(&mut scheduler, &[true, false], 10_000);
+    run(&mut scheduler, &[true, false], 200_000);
 
     // Once slot 1 comes back, it is owed its saturated credit and
     // gets picked exclusively until the debt is repaid.
@@ -216,7 +216,7 @@ fn set_weights_recomputes_the_clamp() {
 
     // Slot 1 is down long enough for both credits to saturate at the
     // clamp derived from the new weight sum.
-    run(&mut scheduler, &[true, false], 10_000);
+    run(&mut scheduler, &[true, false], 200_000);
 
     let available = [true, true];
     let mut consecutive_slot_1 = 0;
@@ -456,4 +456,239 @@ fn a_one_slot_board_runs_the_operator_split_alone() {
     plain.set_weights(&[2]);
     let all = [true; 1];
     assert_eq!(run(&mut fee, &all, 3_000), run(&mut plain, &all, 3_000));
+}
+
+// `SerpentX`: the multi-pool split at the board's real share rate. One
+// pick feeds a whole 1 s work tick, about 1425 diff-1 shares at 6 TH/s.
+
+const BOARD_SHARES_PER_TICK: u32 = 1425;
+
+/// Runs `ticks` work ticks of `shares_per_tick` shares each, telling
+/// the scheduler which slots hold work first, as the serial loop does,
+/// and returns the shares each slot received.
+fn run_ticks<const N: usize>(
+    scheduler: &mut impl Scheduler<N>,
+    available: &[bool; N],
+    ticks: u32,
+    shares_per_tick: u32,
+) -> [u64; N] {
+    let mut shares = [0u64; N];
+    for _ in 0..ticks {
+        scheduler.note_available(available);
+        let slot = scheduler
+            .evaluate(available)
+            .expect("test tick expects a dispatchable slot");
+        for _ in 0..shares_per_tick {
+            scheduler.accumulate_share(slot);
+        }
+        shares[slot] += u64::from(shares_per_tick);
+    }
+    shares
+}
+
+fn fractions<const N: usize>(shares: &[u64; N]) -> [f64; N] {
+    let total: u64 = shares.iter().sum();
+    #[allow(clippy::cast_precision_loss)]
+    core::array::from_fn(|i| shares[i] as f64 / total as f64)
+}
+
+fn assert_fraction(got: f64, low: f64, high: f64, what: &str) {
+    assert!(
+        (low..=high).contains(&got),
+        "{what}: {got:.4} not in {low}..={high}"
+    );
+}
+
+#[test]
+fn split_holds_at_board_share_rate() {
+    for (weights, expect) in [
+        ([90, 10, 0, 0], (0.895, 0.905)),
+        ([95, 5, 0, 0], (0.945, 0.955)),
+        ([70, 10, 10, 10], (0.695, 0.705)),
+    ] {
+        let mut scheduler = RatioScheduler::<4>::new();
+        scheduler.set_weights(&weights);
+        let got = fractions(&run_ticks(
+            &mut scheduler,
+            &[true; 4],
+            2000,
+            BOARD_SHARES_PER_TICK,
+        ));
+        assert_fraction(
+            got[0],
+            expect.0,
+            expect.1,
+            &std::format!("{weights:?} slot 0"),
+        );
+        if weights[3] > 0 {
+            for (slot, &fraction) in got.iter().enumerate().skip(1) {
+                assert_fraction(
+                    fraction,
+                    0.095,
+                    0.105,
+                    &std::format!("{weights:?} slot {slot}"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_down_pool_does_not_skew_the_others() {
+    let mut scheduler = RatioScheduler::<4>::new();
+    scheduler.set_weights(&[60, 20, 20, 0]);
+    let got = fractions(&run_ticks(
+        &mut scheduler,
+        &[true, true, false, false],
+        2000,
+        BOARD_SHARES_PER_TICK,
+    ));
+    assert_fraction(got[0], 0.745, 0.755, "slot 0 with slot 2 down");
+}
+
+#[test]
+fn a_returning_pool_is_not_repaid() {
+    let mut scheduler = RatioScheduler::<2>::new();
+    scheduler.set_weights(&[1, 1]);
+    run_ticks(&mut scheduler, &[true, false], 500, BOARD_SHARES_PER_TICK);
+    // Back up: the split resumes at parity instead of handing the
+    // returning pool every tick until a debt it never earned is paid.
+    let got = run_ticks(&mut scheduler, &[true, true], 10, BOARD_SHARES_PER_TICK);
+    assert!(
+        got[0] >= 4 * u64::from(BOARD_SHARES_PER_TICK),
+        "slot 0 starved after slot 1 returned: {got:?}"
+    );
+}
+
+#[test]
+fn large_weights_normalise_without_overflow() {
+    let mut scheduler = RatioScheduler::<4>::new();
+    scheduler.set_weights(&[100_000, 1, 0, 0]);
+    run_ticks(&mut scheduler, &[true; 4], 500, BOARD_SHARES_PER_TICK);
+
+    let mut scheduler = RatioScheduler::<4>::new();
+    scheduler.set_weights(&[100_000, 100_000, 100_000, 0]);
+    let got = fractions(&run_ticks(
+        &mut scheduler,
+        &[true; 4],
+        500,
+        BOARD_SHARES_PER_TICK,
+    ));
+    for (slot, &fraction) in got.iter().enumerate().take(3) {
+        assert_fraction(fraction, 0.328, 0.339, &std::format!("slot {slot}"));
+    }
+}
+
+#[test]
+fn all_zero_after_split_is_failover() {
+    let mut scheduler = RatioScheduler::<4>::new();
+    scheduler.set_weights(&[50, 50, 0, 0]);
+    run_ticks(&mut scheduler, &[true; 4], 100, BOARD_SHARES_PER_TICK);
+    scheduler.set_weights(&[0, 0, 0, 0]);
+    assert_eq!(scheduler.evaluate(&[true; 4]), Some(0));
+    assert_eq!(scheduler.evaluate(&[false, true, true, false]), Some(1));
+}
+
+#[test]
+fn weights_above_the_old_saturation_keep_their_ratio() {
+    let mut scheduler = RatioScheduler::<4>::new();
+    scheduler.set_weights(&[100_000, 50_000, 0, 0]);
+    let got = fractions(&run_ticks(
+        &mut scheduler,
+        &[true; 4],
+        2000,
+        BOARD_SHARES_PER_TICK,
+    ));
+    assert_fraction(got[0], 0.66, 0.67, "100000/50000 slot 0");
+}
+
+/// `SerpentX`: pool 4 lives apart from the stock list and runs in the
+/// slot after it.
+#[test]
+fn pool_4_weight_lands_in_slot_3() {
+    let weights = pool_weights(&[entry(40), entry(30), entry(20)]);
+    assert_eq!(
+        place_extra_weight(weights, Some(&entry(10)), Some(3)),
+        [40, 30, 20, 10, 0, 0, 0, 0]
+    );
+}
+
+#[test]
+fn no_pool_4_leaves_slot_3_zero() {
+    let weights = pool_weights(&[entry(50), entry(50)]);
+    assert_eq!(
+        place_extra_weight(weights, None, Some(3)),
+        [50, 50, 0, 0, 0, 0, 0, 0]
+    );
+}
+
+/// Pool 4 always takes slot 3, even behind a short stock list: the
+/// session for slot 3 reads pool 4, never a compacted index.
+#[test]
+fn pool_4_keeps_slot_3_behind_a_short_list() {
+    let weights = pool_weights(&[entry(50)]);
+    assert_eq!(
+        place_extra_weight(weights, Some(&entry(50)), Some(3)),
+        [50, 0, 0, 50, 0, 0, 0, 0]
+    );
+}
+
+/// A fee build gives the seat to the fee pool, so pool 4 adds nothing.
+#[test]
+fn a_build_without_the_seat_ignores_pool_4() {
+    let weights = pool_weights(&[entry(50), entry(50)]);
+    assert_eq!(place_extra_weight(weights, Some(&entry(50)), None), weights);
+    let expected = if ubos_config::extra_pool::RUNS_EXTRA_POOL {
+        [50, 50, 0, 50, 0, 0, 0, 0]
+    } else {
+        weights
+    };
+    assert_eq!(
+        pool_weights_with(&[entry(50), entry(50)], Some(&entry(50))),
+        expected
+    );
+}
+
+#[test]
+fn a_four_pool_split_holds() {
+    for (weights, low, high) in [
+        ([25, 25, 25, 25], 0.245, 0.255),
+        ([40, 30, 20, 10], 0.395, 0.405),
+    ] {
+        let mut scheduler = RatioScheduler::<4>::new();
+        scheduler.set_weights(&weights);
+        let got = fractions(&run_ticks(
+            &mut scheduler,
+            &[true; 4],
+            2000,
+            BOARD_SHARES_PER_TICK,
+        ));
+        assert_fraction(got[0], low, high, "four-pool slot 0");
+        let last = f64::from(weights[3]) / 100.0;
+        assert_fraction(got[3], last - 0.005, last + 0.005, "four-pool slot 3");
+    }
+}
+
+/// `SerpentX`: a lone share is one pool at a time, as the Pools page and
+/// the dashboard show it. Without this, a stale pool 4 kept through a
+/// trip to stock (which never clears key 0x44) took all the work while
+/// the page called it a backup.
+#[test]
+fn a_lone_weight_is_one_pool_at_a_time() {
+    let weights = place_extra_weight(
+        pool_weights(&[entry(0), entry(0), entry(0)]),
+        Some(&entry(25)),
+        Some(3),
+    );
+    assert_eq!(only_a_split(weights), [0; 8]);
+    assert_eq!(
+        only_a_split(pool_weights(&[entry(0), entry(0), entry(30)])),
+        [0; 8]
+    );
+    assert_eq!(
+        pool_weights_with(&[entry(0), entry(0), entry(30)], None),
+        [0; 8]
+    );
+    let split = pool_weights(&[entry(60), entry(0), entry(40)]);
+    assert_eq!(only_a_split(split), split);
 }

@@ -119,28 +119,36 @@ pub const FEE_SLOTS: usize = if DEVFEE { 1 } else { 0 };
 
 /// The operator's list plus the fee slot. Sizes the receiver budget
 /// every session slot draws on.
-pub const POOL_SLOTS: usize = MAX_POOLS + FEE_SLOTS;
+pub const POOL_SLOTS: usize = MAX_POOLS + FEE_SLOTS + crate::extra_pool::EXTRA_POOL_SLOTS;
 
-/// Keeps the scheduler's `weight_sum * (CLAMP_SHARES + 1)` inside `i32`
-/// for up to eight slots.
+// `SerpentX`: pool 4 takes the seat the fee pool would, never both.
+const _: () = assert!(FEE_SLOTS + crate::extra_pool::EXTRA_POOL_SLOTS <= 1);
+
+/// The largest weight a pool entry may carry. `SerpentX`: the scheduler
+/// scales weights to a sum of 1000 before use, so this bound no longer
+/// has to keep its arithmetic inside `i32`.
 pub const MAX_POOL_WEIGHT: u32 = 100_000;
 
-const POOL_HOST_EMPTY: [&str; MAX_POOLS] = [
+// `SerpentX`: one more line each, for pool 4.
+const POOL_HOST_EMPTY: [&str; MAX_POOLS + 1] = [
     "pool 1: host must not be empty",
     "pool 2: host must not be empty",
     "pool 3: host must not be empty",
+    "pool 4: host must not be empty",
 ];
 
-const POOL_PORT_ZERO: [&str; MAX_POOLS] = [
+const POOL_PORT_ZERO: [&str; MAX_POOLS + 1] = [
     "pool 1: port must be greater than 0",
     "pool 2: port must be greater than 0",
     "pool 3: port must be greater than 0",
+    "pool 4: port must be greater than 0",
 ];
 
-const POOL_WEIGHT_RANGE: [&str; MAX_POOLS] = [
+const POOL_WEIGHT_RANGE: [&str; MAX_POOLS + 1] = [
     "pool 1: weight must be at most 100000",
     "pool 2: weight must be at most 100000",
     "pool 3: weight must be at most 100000",
+    "pool 4: weight must be at most 100000",
 ];
 
 impl PoolEntry {
@@ -170,6 +178,26 @@ impl PoolEntry {
                 .unwrap_or("pool: weight must be at most 100000"));
         }
         Ok(())
+    }
+
+    /// `SerpentX`: true when `other` names the same pool connection:
+    /// host, port, worker and protocol, password or pubkey included.
+    /// Only the weight may differ, and a weight never needs a new session.
+    #[must_use]
+    pub fn same_endpoint(&self, other: &PoolEntry) -> bool {
+        // Destructured so a field added to `PoolEntry` fails to compile
+        // here until someone decides whether it needs a new session.
+        let PoolEntry {
+            host,
+            port,
+            user,
+            protocol,
+            weight: _,
+        } = self;
+        *host == other.host
+            && *port == other.port
+            && *user == other.user
+            && *protocol == other.protocol
     }
 }
 
@@ -281,3 +309,7 @@ mod pubkey_serde_tests {
 #[cfg(test)]
 #[path = "tests/fee_slot.rs"]
 mod fee_slot_tests;
+
+#[cfg(test)]
+#[path = "tests/pool_endpoint.rs"]
+mod pool_endpoint_tests;
