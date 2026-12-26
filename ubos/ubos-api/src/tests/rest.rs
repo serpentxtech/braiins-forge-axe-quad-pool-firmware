@@ -42,7 +42,7 @@ use ubos_mining::stats::ChainPresence;
 
 /// Pinned exactly, so a field addition that still fits the buffer is
 /// noticed here.
-const WORST_CASE_INFO_BODY_LEN: usize = 2908;
+const WORST_CASE_INFO_BODY_LEN: usize = 3164;
 
 /// A `&'static str` of `len` copies of `text`. [`ApiInfo`] takes
 /// `&'static str`, and a leak in a test costs nothing.
@@ -101,6 +101,8 @@ fn api_info_body_fits_in_buffer() {
                 difficulty: u64::MAX,
                 reconnects: u32::MAX,
                 work: u64::MAX,
+                best: u64::MAX,
+                last_share_s: Some(u64::MAX),
             },
             ubos_config::POOL_SLOTS,
         )
@@ -150,7 +152,7 @@ fn api_info_body_fits_in_buffer() {
     let max_u8 = u8::MAX;
     let pool_stats = std::vec![
         std::format!(
-            "{{\"accepted\":{max_u64},\"rejected\":{max_u64},\"difficulty\":{max_u64},\"reconnects\":{max_u32},\"work\":{max_u64}}}",
+            "{{\"accepted\":{max_u64},\"rejected\":{max_u64},\"difficulty\":{max_u64},\"reconnects\":{max_u32},\"work\":{max_u64},\"best\":{max_u64},\"last_share_s\":{max_u64}}}",
             max_u64 = u64::MAX,
             max_u32 = u32::MAX,
         );

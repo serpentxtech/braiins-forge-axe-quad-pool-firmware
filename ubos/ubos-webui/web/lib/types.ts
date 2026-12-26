@@ -51,6 +51,10 @@ export interface PoolStats {
   reconnects: number;
   /** SerpentX: difficulty-1 chip shares the scheduler gave this slot since boot. */
   work?: number;
+  /** SerpentX: the highest share difficulty found for this slot since boot; 0 before the first. */
+  best?: number;
+  /** SerpentX: seconds since the pool last accepted a share; null before the first. */
+  last_share_s?: number | null;
 }
 
 export interface Info {

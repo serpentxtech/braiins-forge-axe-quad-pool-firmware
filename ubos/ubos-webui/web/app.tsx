@@ -11,6 +11,7 @@ import Config from './components/Config';
 import Events from './components/Events';
 import NetOverlays from './components/NetOverlays';
 import Toasts from './components/Toasts';
+import { SERPENTX_RELEASE } from './lib/release';
 import { startPoll, useDash } from './lib/store';
 import { fmtHr } from './lib/format';
 import { API, getSystemInfo, loginRedirect, sleep } from './lib/api';
@@ -115,7 +116,7 @@ export default function App() {
         <span class="bi">
           {hw?.productName ? hw.productName + ' · ' : ''}
           {dash.info?.nominal_hashrate ? fmtHr(dash.info.nominal_hashrate) + ' · ' : ''}
-          IP: {dash.info?.ip || '–'} · MAC: {dash.info?.mac || '–'} · {dash.info?.build || '–'}
+          {SERPENTX_RELEASE} · IP: {dash.info?.ip || '–'} · MAC: {dash.info?.mac || '–'} · {dash.info?.build || '–'}
         </span>
       </footer>
 

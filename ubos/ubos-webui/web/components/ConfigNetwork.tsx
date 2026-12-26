@@ -127,10 +127,13 @@ export default function ConfigNetwork({ hostname: initialHostname }: ConfigNetwo
             />
           </div>
         </div>
-        <Section title="Network" sep>
+        <Section title="IP settings" sep>
             <div class="fld">
               <span class="fldText">
                 <span class="fldLabel">Protocol</span>
+                <span class="fldDesc">
+                  {isStatic ? 'You set the address below yourself.' : 'Your router assigns the address. The fields below show what it gave.'}
+                </span>
               </span>
               <span class="fldCtl">
                 <div class="seg">
@@ -189,6 +192,10 @@ export default function ConfigNetwork({ hostname: initialHostname }: ConfigNetwo
               off={!isStatic}
             />
         </Section>
+        <p class="poolNote">
+          Apply shows a summary first. With "Confirm after switch" on, the miner goes back to the old settings if you
+          cannot reach it on the new ones.
+        </p>
         <button type="submit">Apply</button>
       </form>
 

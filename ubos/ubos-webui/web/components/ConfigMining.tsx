@@ -142,7 +142,14 @@ export default function ConfigMining({ miner, bounds, defaults }: ConfigMiningPr
             />
             <Field
               label="Voltage"
-              desc={fmtRange(volt.start, volt.end)}
+              desc={
+                <>
+                  Higher voltage and frequency mean more heat and power. Change in small steps and watch the error rate.
+                  {defaults.defaultVoltageMv ? ` Default ${fromMilli(defaults.defaultVoltageMv)} V.` : ''}
+                  <br />
+                  {fmtRange(volt.start, volt.end)}
+                </>
+              }
               unit="V"
               value={voltV}
               onInput={(e) => setVoltV(e.currentTarget.value)}

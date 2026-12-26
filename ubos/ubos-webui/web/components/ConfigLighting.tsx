@@ -117,7 +117,7 @@ export default function ConfigLighting() {
           </label>
           <Field
             label="Brightness"
-            desc="0 to 100. The default, 38, is what the stock firmware shows."
+            desc={isOff ? 'Not used while the mode is Off' : '0 to 100. The default, 38, is what the stock firmware shows.'}
             off={isOff}
             unit="%"
             type="number"
@@ -129,7 +129,7 @@ export default function ConfigLighting() {
           />
           <Field
             label="Breathing period"
-            desc="0.5 to 10 seconds per breath"
+            desc={usesPeriod ? '0.5 to 10 seconds per breath' : 'Used in Breathe and Status modes'}
             off={!usesPeriod}
             unit="s"
             type="number"
@@ -143,7 +143,7 @@ export default function ConfigLighting() {
         <Section title="Temperature gradient" sep>
           <Field
             label="Green at or below"
-            desc="20 to 120"
+            desc={usesGradient ? '20 to 120' : 'Used in Temperature mode'}
             off={!usesGradient}
             unit="°C"
             type="number"
@@ -155,7 +155,7 @@ export default function ConfigLighting() {
           />
           <Field
             label="Red at"
-            desc="20 to 120, above the green point"
+            desc={usesGradient ? '20 to 120, above the green point' : 'Used in Temperature mode'}
             off={!usesGradient}
             unit="°C"
             type="number"

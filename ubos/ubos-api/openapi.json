@@ -615,11 +615,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "best": {
+            "description": "`SerpentX`: the highest difficulty a share found for this slot\nreached since boot, `0` before the first.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "difficulty": {
             "description": "The difficulty the pool last set, 0 before it sets one.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "last_share_s": {
+            "description": "`SerpentX`: seconds since the pool last accepted a share, `null`\nbefore the first.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "reconnects": {
             "description": "Times the connection to the pool was opened again.",
@@ -645,7 +660,9 @@
           "rejected",
           "difficulty",
           "reconnects",
-          "work"
+          "work",
+          "best",
+          "last_share_s"
         ],
         "type": "object"
       },

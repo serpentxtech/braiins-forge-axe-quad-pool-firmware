@@ -265,3 +265,35 @@ rusty_fork_test! {
         assert_eq!(crate::metrics::for_slot(1).expect("slot 1 in range").snapshot().difficulty.get(), 8192);
     }
 }
+
+// `SerpentX`: the best share and the last accepted share.
+
+rusty_fork_test! {
+    #[test]
+    fn best_share_keeps_the_highest_per_slot() {
+        crate::metrics::record_best_share(1, 5000);
+        crate::metrics::record_best_share(1, 300);
+        crate::metrics::record_best_share(1, 1_000_000_000_000);
+        crate::metrics::record_best_share(2, 7);
+        let best = |slot| crate::metrics::for_slot(slot).expect("slot in range").snapshot().best_share;
+        assert_eq!(best(1), 1_000_000_000_000);
+        assert_eq!(best(2), 7);
+        assert_eq!(best(0), 0, "a slot with no share has no best");
+        // An index past the table is ignored rather than panicking.
+        crate::metrics::record_best_share(usize::MAX, 9);
+    }
+}
+
+rusty_fork_test! {
+    #[test]
+    fn an_accepted_share_stamps_the_last_share_time() {
+        let mut state = StratumState::new(1);
+        let slot = || crate::metrics::for_slot(1).expect("slot 1 in range").snapshot();
+        assert_eq!(slot().last_accept_secs, None, "no share yet");
+        state.visit_submit_result(SubmitResult::Rejected { error_code: None, error_message: None, work: 1 });
+        assert_eq!(slot().last_accept_secs, None, "a rejected share does not count");
+        state.visit_submit_result(SubmitResult::Accepted { count: 1, work: 1 });
+        let stamp = slot().last_accept_secs.expect("stamped");
+        assert!(stamp <= embassy_time::Instant::now().as_secs());
+    }
+}

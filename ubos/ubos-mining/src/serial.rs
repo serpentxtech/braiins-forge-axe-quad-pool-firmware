@@ -50,7 +50,7 @@ use embassy_sync::watch::{DynReceiver, Watch};
 use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
 use embedded_io::ErrorKind;
 use embedded_io_async::{Error as _, Read, Write};
-use mining_protocol::hashing::hash_meets_target;
+use mining_protocol::hashing::{hash_meets_target, share_difficulty};
 use portable_atomic::{AtomicBool, Ordering};
 use serial_baudrate::BaudRate;
 use stratum_client::{AsicSession, Solution, WorkAssignment};
@@ -1019,6 +1019,9 @@ impl Serial {
         // a harder difficulty makes each collected solution count for more.
         stats.record_share(difficulty, slot.session_slot);
         scheduler.accumulate_share(slot.session_slot);
+        // `SerpentX`: every chip share is a candidate for the pool's best
+        // share, the pool-passing ones and the ones below the pool target.
+        stratum_client::metrics::record_best_share(slot.session_slot, share_difficulty(&hash));
 
         if !hash_meets_target(&hash, &assignment.target) {
             trace!(

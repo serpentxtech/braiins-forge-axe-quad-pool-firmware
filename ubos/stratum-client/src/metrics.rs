@@ -53,6 +53,12 @@ pub struct PoolMetrics {
     /// see its doc for why.
     first_reconnect_attempt: AtomicBool,
     alive: AtomicBool,
+    /// `SerpentX`: the highest difficulty a share found for this slot
+    /// reached since boot, `0` before the first.
+    best_share: AtomicU64,
+    /// `SerpentX`: uptime in seconds plus one at the last accepted share,
+    /// `0` before the first.
+    last_accept: AtomicU64,
 }
 
 impl PoolMetrics {
@@ -66,6 +72,8 @@ impl PoolMetrics {
             reconnects: AtomicU32::new(0),
             first_reconnect_attempt: AtomicBool::new(true),
             alive: AtomicBool::new(false),
+            best_share: AtomicU64::new(0),
+            last_accept: AtomicU64::new(0),
         }
     }
 
@@ -74,6 +82,10 @@ impl PoolMetrics {
         self.shares_accepted
             .fetch_add(u64::from(count), Ordering::Relaxed);
         self.work_accepted.fetch_add(work, Ordering::Relaxed);
+        self.last_accept.store(
+            embassy_time::Instant::now().as_secs() + 1,
+            Ordering::Relaxed,
+        );
     }
 
     /// Record one share the pool rejected, worth `work`.
@@ -125,6 +137,11 @@ impl PoolMetrics {
             difficulty: Difficulty::new(self.difficulty.load(Ordering::Relaxed)),
             reconnects: self.reconnects.load(Ordering::Relaxed),
             alive: self.alive.load(Ordering::Relaxed),
+            best_share: self.best_share.load(Ordering::Relaxed),
+            last_accept_secs: match self.last_accept.load(Ordering::Relaxed) {
+                0 => None,
+                stamp => Some(stamp - 1),
+            },
         }
     }
 }
@@ -139,6 +156,10 @@ pub struct PoolMetricsSnapshot {
     pub difficulty: Difficulty,
     pub reconnects: u32,
     pub alive: bool,
+    /// `SerpentX`: the best share difficulty since boot, `0` before the first.
+    pub best_share: u64,
+    /// `SerpentX`: the uptime in seconds at the last accepted share.
+    pub last_accept_secs: Option<u64>,
 }
 
 /// Every pool slot's counters, indexed by pool index; see
@@ -151,6 +172,15 @@ pub(crate) static POOL_METRICS: PoolTable = [const { PoolMetrics::new() }; POOL_
 /// session code of this crate counts through it.
 pub(crate) fn for_slot(pool_index: usize) -> Option<&'static PoolMetrics> {
     POOL_METRICS.get(pool_index)
+}
+
+/// `SerpentX`: keep `difficulty` as `pool_index`'s best share if it beats
+/// the one kept. The mining loop calls it for every share a chip finds,
+/// with the difficulty of the share's own hash.
+pub fn record_best_share(pool_index: usize, difficulty: u64) {
+    if let Some(metrics) = for_slot(pool_index) {
+        metrics.best_share.fetch_max(difficulty, Ordering::Relaxed);
+    }
 }
 
 static TAKEN: ubos_core::take_once::TakeOnce = ubos_core::take_once::TakeOnce::new("stratum");

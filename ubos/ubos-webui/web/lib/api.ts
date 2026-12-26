@@ -105,13 +105,17 @@ export const postConfig = (body: ConfigPatch): Promise<Response> => postJSON('/a
 // navigation, apply the patch, and toast the outcome. A tab that
 // validates before building its patch calls preventDefault itself and
 // omits the event.
-export async function saveConfig(patch: ConfigPatch, event?: Event): Promise<void> {
+// SerpentX: says whether the save went through, for a caller that tracks
+// unsaved changes; the others ignore it.
+export async function saveConfig(patch: ConfigPatch, event?: Event): Promise<boolean> {
   event?.preventDefault();
   try {
     await postConfig(patch);
     toast.ok('Changes saved');
+    return true;
   } catch (error) {
     toast.err('Save failed', errMsg(error));
+    return false;
   }
 }
 

@@ -105,7 +105,13 @@ export default function ConfigThermal({ thermal, cooling, thermalBounds, cooling
           {hasHashboard && (
             <Field
               label="Hashboard danger threshold"
-              desc={fmtRange(hashboard.start, hashboard.end)}
+              desc={
+                <>
+                  The miner stops when the board reaches this. Raising it removes protection.
+                  <br />
+                  {fmtRange(hashboard.start, hashboard.end)}
+                </>
+              }
               unit="°C"
               value={hashboardC}
               onInput={(e) => setHashboardC(e.currentTarget.value)}
@@ -118,7 +124,13 @@ export default function ConfigThermal({ thermal, cooling, thermalBounds, cooling
           {hasChip && (
             <Field
               label="Chip danger threshold"
-              desc={fmtRange(chip.start, chip.end)}
+              desc={
+                <>
+                  The miner stops when a chip reaches this. Raising it removes protection.
+                  <br />
+                  {fmtRange(chip.start, chip.end)}
+                </>
+              }
               unit="°C"
               value={chipC}
               onInput={(e) => setChipC(e.currentTarget.value)}
@@ -129,8 +141,14 @@ export default function ConfigThermal({ thermal, cooling, thermalBounds, cooling
             />
           )}
           <Field
-            label="Cooldown threshold"
-            desc={fmtRange(cooldown.start, cooldown.end)}
+            label="Resume mining below"
+            desc={
+              <>
+                After an overheat stop, mining starts again once it has cooled to this.
+                <br />
+                {fmtRange(cooldown.start, cooldown.end)}
+              </>
+            }
             unit="°C"
             value={cooldownC}
             onInput={(e) => setCooldownC(e.currentTarget.value)}
@@ -144,6 +162,11 @@ export default function ConfigThermal({ thermal, cooling, thermalBounds, cooling
           <div class="fld">
             <span class="fldText">
               <span class="fldLabel">Fan mode</span>
+              <span class="fldDesc">
+                {isFixed
+                  ? 'Fixed: the fan stays at one speed and does not speed up when the miner gets hot.'
+                  : 'Auto: the fan speeds up and slows down to hold the target temperature.'}
+              </span>
             </span>
             <span class="fldCtl">
               <div class="seg">
@@ -159,7 +182,8 @@ export default function ConfigThermal({ thermal, cooling, thermalBounds, cooling
           {input && hasHashboard && hasChip && (
             <div class={'fld' + (isFixed ? ' off' : '')}>
               <span class="fldText">
-                <span class="fldLabel">PID follows</span>
+                <span class="fldLabel">Fan follows</span>
+                <span class="fldDesc">{isFixed ? 'Used in Auto mode' : 'The temperature the fan holds at the target'}</span>
               </span>
               <span class="fldCtl">
                 <div class="seg">
@@ -179,7 +203,15 @@ export default function ConfigThermal({ thermal, cooling, thermalBounds, cooling
           <div class={'fld' + (isFixed ? ' off' : '')}>
             <span class="fldText">
               <span class="fldLabel">Target temperature</span>
-              <span class="fldDesc">{fmtRange(target.start, target.end)}</span>
+              <span class="fldDesc">
+                {isFixed && (
+                  <>
+                    Used in Auto mode
+                    <br />
+                  </>
+                )}
+                {fmtRange(target.start, target.end)}
+              </span>
             </span>
             <span class="fldCtl hasUnit">
               <input
@@ -209,7 +241,13 @@ export default function ConfigThermal({ thermal, cooling, thermalBounds, cooling
           <Field
             label="Min fan speed"
             off={isFixed}
-            desc={fmtRange(floor.start, floor.end)}
+            desc={
+              <>
+                {isFixed ? 'Used in Auto mode' : 'The fan never runs slower than this'}
+                <br />
+                {fmtRange(floor.start, floor.end)}
+              </>
+            }
             unit="%"
             value={minFanPwm}
             onInput={(e) => setMinFanPwm(e.currentTarget.value)}
@@ -221,7 +259,13 @@ export default function ConfigThermal({ thermal, cooling, thermalBounds, cooling
           <Field
             label="Fixed fan speed"
             off={!isFixed}
-            desc={fmtRange(fixed.start, fixed.end)}
+            desc={
+              <>
+                {isFixed ? 'The one speed the fan runs at' : 'Used in Fixed mode'}
+                <br />
+                {fmtRange(fixed.start, fixed.end)}
+              </>
+            }
             unit="%"
             value={fixedFanPwm}
             onInput={(e) => setFixedFanPwm(e.currentTarget.value)}

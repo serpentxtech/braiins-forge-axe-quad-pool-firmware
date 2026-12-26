@@ -111,6 +111,28 @@ pub fn hash_meets_target(hash: &[u8; 32], target: &[u8; 32]) -> bool {
     true
 }
 
+/// 2^208, the shift of the difficulty-1 target `0xffff << 208`, built
+/// from its exponent bits so it is exact.
+const TWO_POW_208: f64 = f64::from_bits((1023 + 208) << 52);
+
+/// `SerpentX`: the difficulty of a share's own hash (little-endian), the
+/// difficulty-1 target over the hash, rounded down. It covers the whole
+/// range, unlike the u32 approximation of [`crate::difficulty`], so a
+/// rare best share past 4.29 billion still counts. A zero hash saturates
+/// to `u64::MAX`.
+#[must_use]
+pub fn share_difficulty(hash: &[u8; 32]) -> u64 {
+    let mut value = 0.0f64;
+    for byte in hash.iter().rev() {
+        value = value * 256.0 + f64::from(*byte);
+    }
+    // A float to integer cast saturates, and a zero hash divides to
+    // infinity, so both ends clamp without a branch.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let difficulty = (65_535.0 * TWO_POW_208 / value) as u64;
+    difficulty
+}
+
 /// `SHA-256(SHA-256(data))`, the hash Bitcoin uses throughout.
 ///
 /// Used by [`header_hash`] for the block header and by the merkle

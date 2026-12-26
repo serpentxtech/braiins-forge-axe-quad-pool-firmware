@@ -175,6 +175,12 @@ pub struct ApiPoolStats {
     /// this slot since boot, over every chain. The change between two
     /// reads is the slot's share of the hashrate in that time.
     pub work: u64,
+    /// `SerpentX`: the highest difficulty a share found for this slot
+    /// reached since boot, `0` before the first.
+    pub best: u64,
+    /// `SerpentX`: seconds since the pool last accepted a share, `null`
+    /// before the first.
+    pub last_share_s: Option<u64>,
 }
 
 impl From<stratum_client::metrics::PoolMetricsSnapshot> for ApiPoolStats {
@@ -185,6 +191,8 @@ impl From<stratum_client::metrics::PoolMetricsSnapshot> for ApiPoolStats {
             difficulty: snapshot.difficulty.get(),
             reconnects: snapshot.reconnects,
             work: 0,
+            best: snapshot.best_share,
+            last_share_s: None,
         }
     }
 }

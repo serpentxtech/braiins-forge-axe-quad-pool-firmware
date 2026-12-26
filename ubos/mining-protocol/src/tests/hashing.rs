@@ -24,7 +24,7 @@
 //! them proves the byte-order handling of
 //! `version`/`prev_hash`/`ntime`/`nbits` is correct.
 
-use crate::hashing::{build_header, hash_meets_target, header_hash};
+use crate::hashing::{build_header, hash_meets_target, header_hash, share_difficulty};
 use crate::hex::decode_to_slice;
 
 fn hex32(hex: &str) -> [u8; 32] {
@@ -133,4 +133,51 @@ fn header_hash_reports_recorded_share_diff() {
         (17.0..19.0).contains(&diff),
         "expected diff ~18, got {diff} for hash {hash:?}",
     );
+}
+
+// `SerpentX`: a share's own difficulty, for the best-share record.
+
+/// The difficulty-1 target, little-endian: `0xffff` followed by 208 zero bits.
+fn diff1_le() -> [u8; 32] {
+    let mut target = [0u8; 32];
+    target[26] = 0xff;
+    target[27] = 0xff;
+    target
+}
+
+#[test]
+fn share_difficulty_of_the_diff1_target_is_one() {
+    assert_eq!(share_difficulty(&diff1_le()), 1);
+}
+
+#[test]
+fn share_difficulty_grows_256_times_per_byte_of_leading_zeros() {
+    let mut hash = [0u8; 32];
+    hash[25] = 0xff;
+    hash[26] = 0xff;
+    assert_eq!(share_difficulty(&hash), 256);
+}
+
+#[test]
+fn share_difficulty_past_the_u32_range_is_kept() {
+    // Five more zero bytes than difficulty 1: 2^40, which the u32
+    // approximation in `difficulty.rs` cannot represent.
+    let mut hash = [0u8; 32];
+    hash[21] = 0xff;
+    hash[22] = 0xff;
+    assert_eq!(share_difficulty(&hash), 1 << 40);
+}
+
+#[test]
+fn share_difficulty_saturates_at_both_ends() {
+    assert_eq!(share_difficulty(&[0u8; 32]), u64::MAX);
+    assert_eq!(share_difficulty(&[0xffu8; 32]), 0);
+}
+
+#[test]
+fn share_difficulty_of_the_genesis_block_matches_its_known_value() {
+    // Block 0's hash, little-endian. Its difficulty is about 2536.7.
+    let mut hash = hex32("000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f");
+    hash.reverse();
+    assert_eq!(share_difficulty(&hash), 2536);
 }

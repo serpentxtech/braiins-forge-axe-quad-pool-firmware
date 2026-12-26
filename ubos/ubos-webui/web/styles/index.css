@@ -320,7 +320,7 @@ main > * {
 
 .ax {
   fill: var(--mute);
-  font-size: 9px;
+  font-size: 11px;
   font-family: var(--ff-mono);
 }
 
@@ -539,8 +539,39 @@ main > * {
   background: var(--green);
 }
 
-.pcd.empty .pd {
+.pcd.empty .pd,
+.pcd.off .pd {
   background: var(--mute);
+}
+
+/* A backup that is up stands by: an outlined dot, ready but not mining. */
+.pcd.standby .pd {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--green);
+}
+
+/* A pool meant to be mining that is down: red, so it is not missed. */
+.pcd.down {
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+
+.pcd.down .pd {
+  background: var(--red);
+}
+
+.pcd.down .pcdHead .ps,
+.pcdDown {
+  color: var(--red);
+}
+
+/* The Pools header line that names the pools that are down. */
+.pdown {
+  margin: -8px 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--red);
+  background: var(--panel);
+  color: var(--red);
+  font-size: var(--fs-body);
 }
 
 .pcdUrl,
@@ -588,6 +619,11 @@ main > * {
   height: 12px;
   margin-left: -1px;
   background: var(--fg);
+}
+
+.pcdBest {
+  color: var(--fg);
+  font-weight: var(--fw-emp);
 }
 
 .pcdStats {
@@ -1551,6 +1587,62 @@ main > * {
   margin: 0;
   color: var(--red);
   font-size: var(--fs-body);
+}
+
+/* SerpentX: the Pools page save bar sticks to the bottom of the view and
+   says what saving will do. */
+.saveBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+  padding: 10px 0;
+  background: var(--bg);
+}
+
+.saveMsg {
+  color: var(--mute);
+  font-size: var(--fs-body);
+}
+
+.saveBar.dirty .saveMsg {
+  color: var(--orange);
+}
+
+.passWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.passWrap .poolInp {
+  flex: 1;
+  min-width: 0;
+}
+
+.pcUndo {
+  margin: 0 0 8px;
+  color: var(--mute);
+  font-size: var(--fs-body);
+}
+
+.guardList {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.guardList li + li {
+  margin-top: 4px;
+}
+
+/* SerpentX: a caution under a very small share, not an error. */
+.pcWarn {
+  margin: 0;
+  color: var(--orange);
+  font-size: var(--fs-label);
 }
 
 .cfgsec .linkBtn {

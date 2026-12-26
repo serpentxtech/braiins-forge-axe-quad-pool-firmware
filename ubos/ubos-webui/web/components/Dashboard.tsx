@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import Chart from './Chart';
-import { tempKey, useDash } from '../lib/store';
+import { setPoolKey, tempKey, useDash } from '../lib/store';
 import { getConfig } from '../lib/api';
-import { POOL_COLORS, ShareWindow, modeLabel, modeOf, sharesOf } from '../lib/split';
+import { POOL_COLORS, fmtAgo, fmtDiff, modeLabel, modeOf, poolStatus, sharesOf } from '../lib/split';
 import { fmtHr, fmtUp, fmtPower, fmtVolts } from '../lib/format';
 import { MC_PER_C, MINING_STATE_CLASS, MINING_STATE_LABEL, PAUSE_LABEL, SOURCE_LABEL, SOURCES } from '../lib/types';
 import type { ChainInfo, CoolingConfig, ErrorRate, Info, PoolStats, Source, Statistic } from '../lib/types';
@@ -25,10 +25,6 @@ interface PoolMeta {
   /** SerpentX: the stored split weight; 0 is a failover or backup pool. */
   weight: number;
 }
-
-// SerpentX: one window for the page, fed by the 2 s poll, so the share a
-// pool shows is its part of the chip work over the last five minutes.
-const shareWindow = new ShareWindow();
 
 interface Status {
   text: string;
@@ -273,17 +269,16 @@ export default function Dashboard({ shown }: DashboardProps) {
       : 'temp-ok';
   }
 
-  // SerpentX: feed the share window on every poll that carries the counters.
-  // A new split or pool list is measured on its own, not blended with the last.
+  // SerpentX: the store's share window is measured per split and pool list,
+  // so a new one is not blended with the last.
   const shareKey = JSON.stringify(poolCfg.map((meta) => meta && [meta.host, meta.port, meta.user, meta.weight]));
   useEffect(() => {
-    shareWindow.setKey(shareKey);
-    const work = info?.pool_stats?.map((stats) => stats.work ?? 0);
-    if (work && info?.pool_stats?.every((stats) => stats.work != null)) shareWindow.push(Date.now(), work);
-  }, [info, shareKey]);
+    if (poolCfg.every((meta) => meta !== undefined)) setPoolKey(shareKey);
+  }, [shareKey]);
   // Two or more pools with a share split the work; one alone is one pool at a time.
   const splitting = modeOf(poolCfg.map((meta) => meta?.weight ?? 0)) > 1;
-  const fractions = splitting ? shareWindow.fractions() : null;
+  const fractions = splitting ? (dash.poolShare?.fractions ?? null) : null;
+  const sinceBoot = !!dash.poolShare?.sinceBoot;
 
   // SerpentX: "Failover" or the split, once the config has loaded.
   const loaded = poolCfg.every((meta) => meta !== undefined);
@@ -297,10 +292,12 @@ export default function Dashboard({ shown }: DashboardProps) {
     if (!meta) return { text: '—' };
     if (meta.weight === 0) return { text: 'Backup', title: 'Mined only when every pool with a share is down' };
     const fraction = fractions?.[slot];
-    if (fraction == null) return { text: `${targets[slot]} % target`, title: 'Measuring, the live share shows after 20 seconds' };
+    if (fraction == null) return { text: `Target ${targets[slot]} %, waiting for the first work`, title: 'Shows once the pool has been sent work' };
     return {
-      text: `${(100 * fraction).toFixed(1)} % · ${fmtHr((info?.hashrate ?? 0) * fraction)}`,
-      title: `Target ${targets[slot]} %, measured over the last five minutes`,
+      text: `${(100 * fraction).toFixed(1)} % of work${sinceBoot ? ' since boot' : ''} · target ${targets[slot]} %`,
+      title: sinceBoot
+        ? 'Since the miner started; switches to the last five minutes after 20 seconds on this page'
+        : `Target ${targets[slot]} %, measured over the last five minutes`,
     };
   }
 
@@ -331,20 +328,32 @@ export default function Dashboard({ shown }: DashboardProps) {
     return slot === 0 ? 'Mines first' : `Backup ${slot}`;
   }
 
+  // SerpentX: status from the stored split and the link, not from which pool
+  // the last 1 s tick went to, so it does not flicker while splitting.
   function poolState(slot: number): Status {
     const mask = (info?.pools ?? 0) | 0;
-    const alive = (mask >> slot) & 1;
     const meta = poolCfg[slot];
-    // SerpentX: while splitting, the chain changes pool every tick, so a
-    // pool that got work in the share window counts as mining too.
-    const splitWork = splitting && (fractions?.[slot] ?? 0) > 0;
-    if (alive && info?.running && (splitWork || info.chains?.some((chain) => chain.pool === slot))) {
-      return { cls: 'live', text: 'Mining' };
-    }
-    if (alive) return { cls: 'live', text: 'Alive' };
-    if (meta === null) return { cls: 'empty', text: 'Empty' };
-    return { cls: '', text: 'Dead' };
+    return poolStatus({
+      alive: ((mask >> slot) & 1) === 1,
+      running: !!info?.running && !info.paused,
+      share: splitting && !!meta && meta.weight > 0,
+      mined: !splitting && !!info?.chains?.some((chain) => chain.pool === slot),
+      primary: !splitting && slot === 0,
+    });
   }
+
+  // SerpentX: the pools meant to be mining that are down, named in the
+  // Pools header so a dropped pool is hard to miss.
+  const downPools = info ? poolCfg.flatMap((meta, slot) => (meta && poolState(slot).cls === 'down' ? [slot + 1] : [])) : [];
+  const downText =
+    downPools.length === 0
+      ? ''
+      : `${downPools.length === 1 ? 'Pool' : 'Pools'} ${downPools.join(', ')} ${downPools.length === 1 ? 'is' : 'are'} down. ` +
+        (splitting
+          ? downPools.length === 1
+            ? 'Its share goes to the other pools until it is back.'
+            : 'Their shares go to the other pools until they are back.'
+          : 'The miner has moved to a backup pool.');
 
   return (
     <>
@@ -461,6 +470,91 @@ export default function Dashboard({ shown }: DashboardProps) {
         {temperature?.ambient != null && <StatCard label="Ambient Temperature" value={temperature.ambient + ' °C'} />}
       </aside>
 
+      <div class="card pools">
+        <div class="ph">
+          <div class="k">
+            Pools{mode && <span class="pmode"> · {mode}</span>}
+          </div>
+          <a class="plink" href="#config/pools">Configure</a>
+        </div>
+        {downText && (
+          <p class="pdown" role="alert">
+            {downText}
+          </p>
+        )}
+        {loaded && poolCfg.every((meta) => !meta) && (
+          <p class="pcdNone">
+            No pool is set up yet. <a href="#config/pools">Add one</a> to start mining.
+          </p>
+        )}
+        <div class="pcds">
+          {poolCfg.map((meta, slot) => {
+            if (!meta) return null;
+            const st = poolState(slot);
+            const stats = info?.pool_stats?.[slot];
+            const fraction = liveFraction(slot);
+            const share = shareText(slot);
+            const backup = splitting ? meta.weight === 0 : slot > 0;
+            const hr = fraction != null && fraction > 0 && info?.hashrate != null ? fmtHr(info.hashrate * fraction) : '—';
+            return (
+              <div
+                class={'pcd ' + st.cls + (backup ? ' backup' : '')}
+                key={slot}
+                style={{ '--pc': POOL_COLORS[slot] }}
+              >
+                <div class="pcdHead">
+                  <span class="pcdName">Pool {slot + 1}</span>
+                  <span class="pcdRole">{roleText(slot)}</span>
+                  <span class="ps">
+                    <span class="pd" />
+                    {st.text}
+                  </span>
+                </div>
+                <div class="pcdUrl" title={meta.sv2 ? 'Stratum V2' : 'Stratum V1'}>
+                  {meta.host}:{meta.port} · {meta.sv2 ? 'SV2' : 'SV1'}
+                </div>
+                <div class="pcdUser" title={meta.user}>
+                  {meta.user || '—'}
+                </div>
+                <div class="pcdHr">{hr}</div>
+                {splitting && meta.weight > 0 && (
+                  <>
+                    <div class="pcdWork" title={share.title}>
+                      {share.text}
+                    </div>
+                    <div class="pcdBar">
+                      <span style={{ width: `${Math.min(100, 100 * (fraction ?? 0))}%` }} />
+                      <i style={{ left: `${targets[slot]}%` }} title={`Target ${targets[slot]} %`} />
+                    </div>
+                  </>
+                )}
+                {st.cls === 'down' && (
+                  <div class="pcdWork pcdDown">
+                    {splitting ? 'Down: its share is going to the other pools' : 'Down: the miner is on a backup pool'}
+                  </div>
+                )}
+                {backup && st.cls !== 'off' && (
+                  <div class="pcdWork">{splitting ? 'Standing by: mines only if every pool with a share is down' : 'Takes over if the pools above go down'}</div>
+                )}
+                <dl class="pcdStats">
+                  <dt title="Since the miner started">Accepted / rejected</dt>
+                  <dd>{fmtShares(stats)}</dd>
+                  <dt title="The pool's most recent accepted share">Last share</dt>
+                  <dd>{stats ? fmtAgo(stats.last_share_s) : '—'}</dd>
+                  <dt title="The highest difficulty a share for this pool reached since the miner started. A share at the network difficulty is a block.">
+                    Best share
+                  </dt>
+                  <dd class="pcdBest">{fmtDiff(stats?.best ?? 0)}</dd>
+                  <dt title="The share difficulty the pool set">Pool difficulty</dt>
+                  <dd>{stats?.difficulty ? stats.difficulty.toLocaleString() : '—'}</dd>
+                  <dt title="Connections opened again since boot">Reconnects</dt>
+                  <dd>{stats ? stats.reconnects.toLocaleString() : '—'}</dd>
+                </dl>
+              </div>
+            );
+          })}
+        </div>
+      </div>
       {visibleChains(info).length > 0 && (
         <div class="card hbs">
           <div class="ph">
@@ -500,71 +594,6 @@ export default function Dashboard({ shown }: DashboardProps) {
         </div>
       )}
 
-      <div class="card pools">
-        <div class="ph">
-          <div class="k">
-            Pools{mode && <span class="pmode"> · {mode}</span>}
-          </div>
-          <a class="plink" href="#config/pools">Configure</a>
-        </div>
-        {loaded && poolCfg.every((meta) => !meta) && (
-          <p class="pcdNone">
-            No pool is set up yet. <a href="#config/pools">Add one</a> to start mining.
-          </p>
-        )}
-        <div class="pcds">
-          {poolCfg.map((meta, slot) => {
-            if (!meta) return null;
-            const st = poolState(slot);
-            const stats = info?.pool_stats?.[slot];
-            const fraction = liveFraction(slot);
-            const share = shareText(slot);
-            const backup = splitting ? meta.weight === 0 : slot > 0;
-            const hr = fraction != null && fraction > 0 && info?.hashrate != null ? fmtHr(info.hashrate * fraction) : '—';
-            return (
-              <div
-                class={'pcd ' + st.cls + (backup ? ' backup' : '')}
-                key={slot}
-                style={{ '--pc': POOL_COLORS[slot] }}
-              >
-                <div class="pcdHead">
-                  <span class="pcdName">Pool {slot + 1}</span>
-                  <span class="pcdRole">{roleText(slot)}</span>
-                  <span class="ps">
-                    <span class="pd" />
-                    {st.text}
-                  </span>
-                </div>
-                <div class="pcdUrl" title={meta.sv2 ? 'Stratum V2' : 'Stratum V1'}>
-                  {meta.host}:{meta.port} · {meta.sv2 ? 'SV2' : 'SV1'}
-                </div>
-                <div class="pcdUser">{meta.user || '—'}</div>
-                <div class="pcdHr">{hr}</div>
-                {splitting && meta.weight > 0 && (
-                  <>
-                    <div class="pcdWork" title={share.title}>
-                      {fraction != null ? `${(100 * fraction).toFixed(1)} % of work · target ${targets[slot]} %` : share.text}
-                    </div>
-                    <div class="pcdBar">
-                      <span style={{ width: `${Math.min(100, 100 * (fraction ?? 0))}%` }} />
-                      <i style={{ left: `${targets[slot]}%` }} title={`Target ${targets[slot]} %`} />
-                    </div>
-                  </>
-                )}
-                {backup && <div class="pcdWork">{splitting ? 'Standing by: mines only if every pool with a share is down' : 'Takes over if the pools above go down'}</div>}
-                <dl class="pcdStats">
-                  <dt>Accepted / rejected</dt>
-                  <dd>{fmtShares(stats)}</dd>
-                  <dt>Difficulty</dt>
-                  <dd>{stats?.difficulty ? stats.difficulty.toLocaleString() : '—'}</dd>
-                  <dt title="Connections opened again since boot">Reconnects</dt>
-                  <dd>{stats ? stats.reconnects.toLocaleString() : '—'}</dd>
-                </dl>
-              </div>
-            );
-          })}
-        </div>
-      </div>
     </>
   );
 }

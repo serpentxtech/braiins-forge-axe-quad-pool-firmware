@@ -136,7 +136,8 @@ export default function Chart({
     const plotHeight = h - PAD_TOP - PAD_BOTTOM;
 
     // Auto-range the Y top across every line: rescale when the peak
-    // leaves the 30–95% band so the trace sits near mid-axis; min fixed.
+    // leaves the 40–95% band. SerpentX: the peak lands near 80 % of the
+    // axis, not mid-axis, so the lines use the height; min fixed.
     let peak: number | null = null;
     for (const line of lines) {
       for (const value of line.buf) {
@@ -147,8 +148,8 @@ export default function Chart({
     let max = maxProp;
     if (peak != null) {
       const frac = (peak - min) / (max - min);
-      if (frac < 0.3 || frac > 0.95) {
-        const desiredSpan = Math.max((peak - min) * 2, minSpan);
+      if (frac < 0.4 || frac > 0.95) {
+        const desiredSpan = Math.max((peak - min) * 1.25, minSpan);
         const majStep = niceStep(desiredSpan / 4);
         const divs = Math.max(2, Math.ceil(desiredSpan / majStep));
         max = min + majStep * divs;
@@ -165,6 +166,14 @@ export default function Chart({
     const yLabels: AxisLabel[] = [];
     yLabels.push({ x: 0, y: yBottom + 3, text: axis(min) });
     yLabels.push({ x: 0, y: plotTop + 3, text: axis(max) });
+    // SerpentX: labelled gridlines between, at a round step, so a reading
+    // can be judged without hovering.
+    const step = niceStep(span / 4);
+    for (let k = 1; min + k * step < max - step * 0.3; k++) {
+      const y = yBottom - ((k * step) / span) * plotHeight;
+      gridLines.push({ x1: plotLeft, y1: y, x2: plotLeft + plotWidth, y2: y });
+      yLabels.push({ x: 0, y: y + 3, text: axis(min + k * step) });
+    }
 
     const xLabels: AxisLabel[] = [];
     for (let minute = 0; minute <= 5; minute++) {
@@ -223,10 +232,12 @@ export default function Chart({
         return { label: line.tip ?? line.label, color: line.color, text: val(v) };
       })
       .filter((e): e is TooltipEntry => e != null);
+    // SerpentX: the box parks in the top corner on the far side of the plot
+    // from the cursor, so it never covers the readings being hovered.
     const tipX = parseFloat(geo.tip.x1);
     const rel = (tipX - PAD_LEFT) / (w - PAD_LEFT - PAD_RIGHT);
-    const minDotY = Math.min(...geo.tip.dots.map((d) => parseFloat(d.cy)));
-    tooltip = { age, entries, x: tipX, y: minDotY, flip: rel > 0.75 };
+    const flip = rel <= 0.5;
+    tooltip = { age, entries, x: flip ? w - PAD_RIGHT : PAD_LEFT, y: PAD_TOP, flip };
   }
 
   return (
@@ -285,9 +296,9 @@ export default function Chart({
           <div
             class="tt"
             style={{
-              left: (tooltip.flip ? tooltip.x - 10 : tooltip.x + 10) + 'px',
+              left: (tooltip.flip ? tooltip.x - 4 : tooltip.x + 4) + 'px',
               top: tooltip.y + 'px',
-              transform: tooltip.flip ? 'translate(-100%, -50%)' : 'translateY(-50%)',
+              transform: tooltip.flip ? 'translateX(-100%)' : 'none',
             }}
           >
             <div class="tt-time">{tooltip.age}</div>

@@ -1,0 +1,3 @@
+# SerpentX: keep every text file LF so Windows checkouts and editors
+# cannot rewrite whole files (and conflict with upstream merges).
+* text=auto eol=lf

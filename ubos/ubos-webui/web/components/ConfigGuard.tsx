@@ -50,10 +50,19 @@ export default function ConfigGuard() {
     <>
       <h2 class="cfgTitle">Error guard</h2>
       <div class="msg">
-        When the dashboard error rate stays over the limit for a full ten-minute window, the guard lowers the saved
-        frequency of a fixed tuning by one step and records it in the event log. It waits another full window before
-        the next step, never goes below the floor, never raises the frequency, and never changes the voltage or a
-        power tuning.
+        <ul class="guardList">
+          <li>
+            <b>When:</b> the dashboard error rate stays over the limit for a full ten-minute window.
+          </li>
+          <li>
+            <b>What it does:</b> lowers the saved frequency of a fixed tuning by one step and records it in the event
+            log, then waits another full window before the next step.
+          </li>
+          <li>
+            <b>What it never does:</b> go below the floor, raise the frequency back up, or change the voltage or a power
+            tuning. To go back up, set the frequency yourself on the Mining page.
+          </li>
+        </ul>
       </div>
       <form onSubmit={save}>
         <div class="fldRows">
@@ -64,7 +73,7 @@ export default function ConfigGuard() {
           />
           <Field
             label="Error limit"
-            desc="1 to 50 % over ten minutes"
+            desc={guard.enabled ? '1 to 50 % over ten minutes' : 'Turn the guard on to change this. 1 to 50 % over ten minutes'}
             off={!guard.enabled}
             unit="%"
             type="number"
@@ -76,7 +85,7 @@ export default function ConfigGuard() {
           />
           <Field
             label="Step"
-            desc="5 to 100 MHz per step"
+            desc={guard.enabled ? '5 to 100 MHz per step' : 'Turn the guard on to change this. 5 to 100 MHz per step'}
             off={!guard.enabled}
             unit="MHz"
             type="number"
@@ -88,7 +97,11 @@ export default function ConfigGuard() {
           />
           <Field
             label="Floor"
-            desc="250 to 1000 MHz; the guard stops here"
+            desc={
+              guard.enabled
+                ? '250 to 1000 MHz; the guard stops here'
+                : 'Turn the guard on to change this. 250 to 1000 MHz; the guard stops here'
+            }
             off={!guard.enabled}
             unit="MHz"
             type="number"

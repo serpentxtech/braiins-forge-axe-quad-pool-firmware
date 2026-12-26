@@ -133,6 +133,47 @@ This build's own factory reset clears them.
      `ubos/ubos-webui/web/components/{Config,ConfigPools,Dashboard}.tsx`,
      `ubos/ubos-webui/web/lib/store.ts`, `firmware/forge-axe/src/main.rs`.
 
+8. **Clearer dashboard and settings.** Each pool card says Mining, Connected,
+   Standing by or Down, from the saved split and the pool's link, so it no
+   longer flickers. A pool meant to be mining that goes down turns red, and a
+   line above the cards names it. The cards and the chart read one
+   five-minute share window; until it fills, they show each pool's part of
+   the work since boot, so nothing reads blank after a page load. The pool
+   cards sit above the hashboards table. The charts scale so the readings
+   use most of the height, label gridlines between the ends, use larger axis
+   text, and park the hover box on the far side of the cursor. On the Pools
+   page, the split shows roughly what hashrate each pool gets, a share under
+   5 % carries a warning, and changing mode keeps the split already set.
+   The stock Temperature, Mining and System pages gained help text only: what
+   the danger thresholds do, that a fixed fan does not react to heat, a
+   caution and the default on voltage, and what a factory reset erases.
+   "Cooldown threshold" reads "Resume mining below" and "PID follows" reads
+   "Fan follows". A `.gitattributes` keeps text files LF.
+   - Code: `ubos/ubos-webui/web/lib/{split,store}.ts`,
+     `ubos/ubos-webui/web/components/{Chart,ConfigMining,ConfigPools,ConfigSystem,ConfigThermal,Dashboard}.tsx`,
+     `ubos/ubos-webui/web/styles/index.css`, `.gitattributes` (new).
+
+9. **Best share, last share and friendlier settings.** Each pool card shows
+   its best share since boot (the highest difficulty any chip share for that
+   pool reached, worked out over the whole range so a share past 4.29
+   billion still counts) and how long ago the pool last accepted a share.
+   `/api/info` carries both per pool as `best` and `last_share_s`, and its
+   body buffer grew from 3072 to 3584 bytes. The Pools page has a save bar
+   that says what saving will do ("Saving reconnects Pool 4", "Saving keeps
+   every pool connected"), an Undo after removing a pool, a Show button on
+   the password, and "Use as backup only" in place of "Make it a backup".
+   The System page and the footer name the release (SerpentX Quad Pool 1.0).
+   The Error guard page explains itself in three points, greyed fields on
+   Error guard and Lighting say why they are greyed, and the Network page
+   explains DHCP and what Apply does. The dashboard gzip budget is 40 KiB.
+   - Code: `ubos/mining-protocol/src/hashing.rs` and its tests,
+     `ubos/stratum-client/src/metrics.rs` and `src/tests/state.rs`,
+     `ubos/ubos-mining/src/serial.rs`, `ubos/ubos-api/src/{rest,schema/info}.rs`,
+     `ubos/ubos-api/src/tests/rest.rs`, `ubos/ubos-api/openapi.json`,
+     `ubos/ubos-webui/web/lib/{split,types,api,release}.ts` (`release.ts` new),
+     `ubos/ubos-webui/web/{app,components/ConfigPools,components/Dashboard,components/ConfigSystem,components/ConfigGuard,components/ConfigLighting,components/ConfigNetwork}.tsx`,
+     `ubos/ubos-webui/src/tests/dashboard.rs`, `ubos/ubos-webui/dev/mock.ts`.
+
 Per-chip clock trims were tried and removed before release. The reason given
 at the time was that the four chips sit in four series voltage domains. That
 was wrong: the board is one parallel domain (`num_voltage_domains: 1`), so
@@ -153,10 +194,13 @@ Modified upstream files: `README.md`, `Cargo.lock`, `firmware/forge-axe/Cargo.to
 guard), `ubos/ubos-thermal/src/danger.rs`, `ubos/ubos-thermal/Cargo.toml`,
 `ubos/ubos-cooling/src/lib.rs`, `ubos/ubos-config/src/{error_guard,message,preview}.rs`,
 `ubos/ubos-psu/src/{lib,psu,supply,tps53647,forge_axe,gated}.rs`,
-`ubos/stratum-client/src/metrics.rs` (per-pool counters),
+`ubos/stratum-client/src/metrics.rs` (per-pool counters, best and last share),
+`ubos/stratum-client/src/tests/state.rs`, `ubos/mining-protocol/src/hashing.rs`
+and `src/tests/hashing.rs` (share difficulty), `ubos/ubos-webui/web/app.tsx`,
+`ubos/ubos-webui/web/lib/api.ts`,
 `ubos/ubos-webui/dev/mock.ts`, `ubos/ubos-webui/src/tests/dashboard.rs`
-(gzip budget 28 KiB to 36 KiB),
-`ubos/ubos-webui/web/components/{Config,ConfigPools,Dashboard}.tsx`,
+(gzip budget 28 KiB to 40 KiB),
+`ubos/ubos-webui/web/components/{Chart,Config,ConfigMining,ConfigNetwork,ConfigPools,ConfigSystem,ConfigThermal,Dashboard}.tsx`,
 `ubos/ubos-webui/web/lib/{types,store}.ts`, `ubos/ubos-webui/web/styles/index.css`,
 `ubos/ubos-config/src/tests/{fee_slot,validation}.rs`,
 `ubos/ubos-mining/src/{scheduler,serial}.rs`,

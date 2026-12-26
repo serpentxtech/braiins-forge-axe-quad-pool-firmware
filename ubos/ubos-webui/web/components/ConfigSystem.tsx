@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { TargetedEvent } from 'preact';
 import { API, loginRedirect, postOnce, saveConfig, sleep } from '../lib/api';
+import { SERPENTX_RELEASE } from '../lib/release';
 import { useDash, startPoll, stopPoll } from '../lib/store';
 import { toast } from '../lib/toast';
 import type { ApiCredentials } from '../lib/types';
@@ -226,6 +227,10 @@ export default function ConfigSystem({ api, boardNotice }: ConfigSystemProps) {
         <>
           <Section title="Firmware update" sep>
             <label class="fld">
+              <span class="fldText"><span class="fldLabel">Release</span></span>
+              <span class="fldCtl"><span class="fwVal">{SERPENTX_RELEASE}</span></span>
+            </label>
+            <label class="fld">
               <span class="fldText"><span class="fldLabel">Running slot</span></span>
               <span class="fldCtl"><span class="fwVal">{ota.runningSlot || '?'}</span></span>
             </label>
@@ -278,7 +283,10 @@ export default function ConfigSystem({ api, boardNotice }: ConfigSystemProps) {
           </button>
         ) : (
           <>
-            <p class="modalWarn">All settings erased; board reboots to DHCP with default credentials.</p>
+            <p class="modalWarn">
+              This erases every setting: all your pools and wallet addresses, the login, network, tuning, lighting and
+              the error guard. The miner restarts on DHCP with the default login. It cannot be undone.
+            </p>
             <div class="modalBtns">
               <button type="button" class="btnDanger" onClick={factoryReset}>
                 Confirm reset

@@ -290,3 +290,142 @@ export class LineHold {
     return null;
   }
 }
+
+/** Each pool's part of the work, and whether it is the split since boot because the window has not filled yet. */
+export interface LiveShares {
+  fractions: number[];
+  sinceBoot: boolean;
+}
+
+/**
+ * The shares the dashboard shows: the window's once it has filled, and
+ * until then each pool's part of all the work since boot, so a pool never
+ * reads blank after a page load. `null` while no work has arrived.
+ */
+export function liveShares(window: number[] | null, work: number[] | null | undefined): LiveShares | null {
+  if (window) return { fractions: window, sinceBoot: false };
+  const total = work?.reduce((sum, value) => sum + value, 0) ?? 0;
+  if (!work || total <= 0) return null;
+  return { fractions: work.map((value) => value / total), sinceBoot: true };
+}
+
+/**
+ * The shares after choosing a mode. A split already set is kept where it
+ * fits: fewer pools drop the last ones, whose share goes to the rest by
+ * their ratio; more pools give each new one an even part. From one pool at
+ * a time, a split starts even.
+ */
+export function modeShares(current: Shares, next: PoolMode, rows: number): Shares {
+  let shares: Shares = Array.from({ length: rows }, (_, i) => current[i] ?? null);
+  if (next === 1) return shares.map(() => null);
+  const set = shares.flatMap((share, i) => (share === null ? [] : [i]));
+  if (set.length < 2) return presetShares(next, rows);
+  while (set.length > next) shares = withoutShare(shares, set.pop() as number);
+  while (set.length < next) {
+    const free = shares.findIndex((share) => share === null);
+    shares = withShare(shares, free);
+    set.push(free);
+  }
+  return shares;
+}
+
+/** What the dashboard knows about one pool on a poll. */
+export interface PoolFacts {
+  /** The board has a working connection to it. */
+  alive: boolean;
+  /** The miner is hashing. */
+  running: boolean;
+  /** It has a share of a split. */
+  share: boolean;
+  /** One pool at a time: the chains mine this pool now. */
+  mined: boolean;
+  /** One pool at a time: the first pool, the one meant to be mined. */
+  primary: boolean;
+}
+
+/**
+ * A pool card's status. A pool meant to be mining that is down reads
+ * `down` (red); a backup that is down reads `off` (grey), as nothing waits
+ * on it. Words a newcomer can read: Mining, Connected, Standing by, Down.
+ */
+export function poolStatus({ alive, running, share, mined, primary }: PoolFacts): { text: string; cls: string } {
+  const meant = share || primary;
+  if (!alive) return { text: 'Down', cls: meant ? 'down' : 'off' };
+  if (running && (share || mined)) return { text: 'Mining', cls: 'live' };
+  if (meant) return { text: 'Connected', cls: 'live' };
+  return { text: 'Standing by', cls: 'standby' };
+}
+
+/** A note for a share under 5 %, which gets work in short bursts far apart. */
+export function shareWarning(share: number): string | null {
+  if (share >= 5) return null;
+  return (
+    `At ${share} % this pool gets work for about one second in every ${Math.round(100 / share)}, ` +
+    'so it finds shares slowly and the pool may show the miner as offline.'
+  );
+}
+
+/** A share difficulty as the pool cards show it: 950, 1.23 K, 4.29 G, 1.50 T. `0` is none yet. */
+export function fmtDiff(difficulty: number): string {
+  if (!difficulty) return '—';
+  const units = ['', ' K', ' M', ' G', ' T', ' P', ' E'];
+  let value = difficulty;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return unit === 0 ? String(Math.floor(value)) : value.toFixed(2) + units[unit];
+}
+
+/** How long ago the last share was: 5 s ago, 2 min ago, 2 h ago, 1 d ago. */
+export function fmtAgo(seconds: number | null | undefined): string {
+  if (seconds == null) return 'None yet';
+  if (seconds < 60) return `${seconds} s ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h ago`;
+  return `${Math.floor(seconds / 86_400)} d ago`;
+}
+
+/** What a pool connection is made of; a change to any part reconnects it. */
+export interface Endpoint {
+  host: string;
+  port: number;
+  user: string;
+  /** The password, or the protocol and key for Stratum V2. */
+  secret: string;
+}
+
+const sameEndpoint = (a: Endpoint, b: Endpoint): boolean =>
+  a.host === b.host && a.port === b.port && a.user === b.user && a.secret === b.secret;
+
+const joinPools = (slots: number[]): string => {
+  const names = slots.map((slot) => `Pool ${slot + 1}`);
+  return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+};
+
+/**
+ * What saving does, as one sentence for the unsaved-changes bar, or `null`
+ * when nothing changed. A pool reconnects when anything but its share
+ * changed, as the board decides it; a change of shares alone keeps every
+ * pool connected. Both lists are in board order, pool 4 last.
+ */
+export function saveEffect(saved: (Endpoint | null)[], next: (Endpoint | null)[], sharesChanged: boolean): string | null {
+  const connects: number[] = [];
+  const reconnects: number[] = [];
+  const disconnects: number[] = [];
+  for (let slot = 0; slot < Math.max(saved.length, next.length); slot++) {
+    const was = saved[slot] ?? null;
+    const now = next[slot] ?? null;
+    if (!was && now) connects.push(slot);
+    else if (was && !now) disconnects.push(slot);
+    else if (was && now && !sameEndpoint(was, now)) reconnects.push(slot);
+  }
+  const parts = [
+    reconnects.length ? `reconnects ${joinPools(reconnects)}` : '',
+    connects.length ? `connects ${joinPools(connects)}` : '',
+    disconnects.length ? `disconnects ${joinPools(disconnects)}` : '',
+  ].filter(Boolean);
+  if (parts.length) return 'Saving ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]) + '.';
+  return sharesChanged ? 'Saving keeps every pool connected.' : null;
+}

@@ -136,9 +136,10 @@ fn index_payload_size_within_budget() {
     // The bound guards against a minifier no-op or an accidental ship of
     // uncompressed bytes. The lighting, error-rate and error-guard panels
     // took the bundle past the upstream 28 KiB, and the four-pool Pools
-    // page and pool cards past 32 KiB; a minifier no-op would still be
+    // page and pool cards past 32 KiB, and the best-share, save-bar and
+    // help-text additions past 36 KiB; a minifier no-op would still be
     // several times over this.
-    const MAX_GZ_BYTES: usize = 36 * 1024;
+    const MAX_GZ_BYTES: usize = 40 * 1024;
     assert!(
         crate::INDEX_HTML_GZ.len() <= MAX_GZ_BYTES,
         "gz payload {} exceeds budget {}",

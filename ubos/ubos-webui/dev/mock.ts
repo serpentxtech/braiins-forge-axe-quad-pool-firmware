@@ -54,10 +54,10 @@ function info() {
     vrm_temp_c: 71,
     pool_stats: [
       // SerpentX: `work` grows 40/30/20/10 to match the split in CONFIG.
-      { accepted: 4811 + tick, rejected: 3, difficulty: 5739, reconnects: 1, work: 1_000_000 + tick * 1140 },
-      { accepted: 3207 + tick, rejected: 1, difficulty: 4096, reconnects: 4, work: 700_000 + tick * 855 },
-      { accepted: 1210 + tick, rejected: 0, difficulty: 1024, reconnects: 0, work: 450_000 + tick * 570 },
-      { accepted: 604 + tick, rejected: 2, difficulty: 8192, reconnects: 2, work: 220_000 + tick * 285 },
+      { accepted: 4811 + tick, rejected: 3, difficulty: 5739, reconnects: 1, work: 1_000_000 + tick * 1140, best: 48_213_775, last_share_s: tick % 9 },
+      { accepted: 3207 + tick, rejected: 1, difficulty: 4096, reconnects: 4, work: 700_000 + tick * 855, best: 9_420_118, last_share_s: tick % 14 },
+      { accepted: 1210 + tick, rejected: 0, difficulty: 1024, reconnects: 0, work: 450_000 + tick * 570, best: 2_310_552_901, last_share_s: 40 + (tick % 30) },
+      { accepted: 604 + tick, rejected: 2, difficulty: 8192, reconnects: 2, work: 220_000 + tick * 285, best: 0, last_share_s: null },
     ],
     pools: 0b1111, // slots 0 to 3 alive
     net_confirm_seconds: 0,

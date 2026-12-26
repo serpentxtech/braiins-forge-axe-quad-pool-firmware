@@ -5,7 +5,8 @@
 
 import { createSignal } from './signal';
 import { getInfo, getTemperature } from './api';
-import { LineHold, ShareWindow } from './split';
+import { LineHold, ShareWindow, liveShares } from './split';
+import type { LiveShares } from './split';
 import type { Info, Source, Statistic, Temperature } from './types';
 
 export const SAMPLES = 150; // 150 × 2 s = 5-minute rolling window
@@ -37,8 +38,10 @@ export interface Dash {
   temp: Record<TempKey, Sample[]>;
   pin: Sample[];
   pout: Sample[];
-  /** SerpentX: each pool slot's hashrate, the total times its part of the work over the last minute. */
+  /** SerpentX: each pool slot's hashrate, the total times its live part of the work. */
   poolHr: Sample[][];
+  /** SerpentX: each pool slot's part of the work, for the pool cards and the chart lines alike. */
+  poolShare: LiveShares | null;
 }
 
 /** SerpentX: pool slots the chart can draw a line for. */
@@ -53,14 +56,20 @@ export const dash: Dash = {
   pin: emptyBuf(),
   pout: emptyBuf(),
   poolHr: Array.from({ length: POOL_LINES }, emptyBuf),
+  poolShare: null,
 };
 
-// SerpentX: a minute, not the five the share text uses, so a line follows
-// a change of split, and long enough that the 1 s switching between pools
-// averages out.
-const poolTrail = new ShareWindow(60_000, 10_000);
-// The lines keep their last share through the few seconds a save takes.
+// SerpentX: one five-minute window for the pool cards and the chart lines,
+// so the two always agree. A new split or pool list starts it over (see
+// setPoolKey); until it has filled, the split since boot stands in.
+const poolWindow = new ShareWindow();
+// The lines keep their last share through polls that carry no counters.
 const poolHold = new LineHold(30_000);
+
+/** SerpentX: the pool list and split the dashboard shows; a change starts the share window over. */
+export function setPoolKey(key: string): void {
+  poolWindow.setKey(key);
+}
 
 const sig = createSignal(dash);
 export const useDash = sig.useValue;
@@ -97,8 +106,10 @@ async function tick(): Promise<void> {
     push(dash.pin, data.power_in_mw == null ? null : data.power_in_mw / 1000);
     push(dash.pout, data.power_out_mw == null ? null : data.power_out_mw / 1000);
     const work = data.pool_stats?.map((stats) => stats.work);
-    if (work?.every((value): value is number => value != null)) poolTrail.push(Date.now(), work);
-    const fractions = poolHold.value(Date.now(), work ? poolTrail.fractions() : null);
+    const counted = work?.every((value): value is number => value != null) ? (work as number[]) : null;
+    if (counted) poolWindow.push(Date.now(), counted);
+    dash.poolShare = counted ? liveShares(poolWindow.fractions(), counted) : null;
+    const fractions = poolHold.value(Date.now(), dash.poolShare?.fractions ?? null);
     dash.poolHr.forEach((buf, slot) => {
       const fraction = fractions?.[slot];
       push(buf, fraction == null || data.hashrate == null ? null : data.hashrate * fraction);

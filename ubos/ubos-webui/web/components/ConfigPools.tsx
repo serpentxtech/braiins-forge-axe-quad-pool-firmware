@@ -1,21 +1,25 @@
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import type { TargetedEvent } from 'preact';
 import { saveConfig } from '../lib/api';
 import { toast } from '../lib/toast';
+import { useDash } from '../lib/store';
+import { fmtHr } from '../lib/format';
 import {
   POOL_COLORS,
   evenShares,
   modeName,
   modeOf,
+  modeShares,
   packPools,
-  presetShares,
   rebalance,
+  saveEffect,
+  shareWarning,
   sharesOf,
   validateShares,
   withShare,
   withoutShare,
 } from '../lib/split';
-import type { PoolMode, Shares } from '../lib/split';
+import type { Endpoint, PoolMode, Shares } from '../lib/split';
 import type { PoolConfig, PoolProtocol } from '../lib/types';
 
 const ADDR_RE = /^([^:/]+)(?::(\d+))?$/;
@@ -106,6 +110,14 @@ function entryOf(slot: Slot): PoolPatch | string | null {
   return { host: match[1], port, user: slot.user || '', protocol, weight: 0 };
 }
 
+/** SerpentX: a saved or typed pool as the board compares it for a reconnect. */
+function endpointOf(pool: { host: string; port: number; user?: string | null; protocol?: PoolProtocol | null }): Endpoint {
+  const protocol = pool.protocol;
+  const secret =
+    protocol && 'Sv2' in protocol ? 'sv2:' + (protocol.Sv2.pool_pubkey ?? '') : 'sv1:' + ((protocol && 'Sv1' in protocol && protocol.Sv1.password) || '');
+  return { host: pool.host, port: pool.port, user: pool.user || '', secret };
+}
+
 const MODES: { mode: PoolMode; text: string }[] = [
   { mode: 1, text: 'Mines the first pool. The next one takes over only if it goes down.' },
   { mode: 2, text: 'Splits the work between two pools, both mining at once.' },
@@ -129,22 +141,36 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
   });
   // The number box being typed in; the split moves when the typing ends.
   const [typing, setTyping] = useState<{ row: number; text: string } | null>(null);
+  // SerpentX: the page as it stood before the last removal, for Undo.
+  const [undo, setUndo] = useState<{ slots: Slot[]; shares: Shares; row: number } | null>(null);
+  // SerpentX: rows whose password shows as plain text.
+  const [reveal, setReveal] = useState<number[]>([]);
 
   const mode = modeOf(shares.map((share) => share ?? 0));
   const split = mode > 1;
 
+  // SerpentX: the last split, so a trip through one pool at a time and back
+  // does not lose it.
+  const lastSplit = useRef<Shares | null>(null);
+  const hashrate = useDash().info?.hashrate ?? null;
+
   function chooseMode(next: PoolMode): void {
+    setUndo(null);
     const rows = Math.max(slots.length, next);
     setSlots((prev) => [...prev, ...Array.from({ length: rows - prev.length }, () => ({ ...BLANK }))]);
-    setShares(presetShares(next, rows));
+    if (split) lastSplit.current = shares;
+    const from = !split && lastSplit.current ? lastSplit.current : shares;
+    setShares(modeShares(from, next, rows));
     setTyping(null);
   }
 
   function patch(i: number, field: keyof Slot, value: string): void {
+    setUndo(null);
     setSlots((prev) => prev.map((slot, idx) => (idx === i ? { ...slot, [field]: value } : slot)));
   }
 
   function setShare(i: number, value: number): void {
+    setUndo(null);
     setShares((prev) => rebalance(prev, i, value));
   }
 
@@ -165,9 +191,11 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
     setSlots(swap);
     setShares(swap);
     setTyping(null);
+    setUndo(null);
   }
 
   function remove(i: number): void {
+    setUndo({ slots, shares, row: i });
     const nextShares = withoutShare(shares, i).filter((_, idx) => idx !== i);
     const nextSlots = slots.filter((_, idx) => idx !== i);
     setSlots(nextSlots.length ? nextSlots : [{ ...BLANK }]);
@@ -177,6 +205,7 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
 
   function addPool(): void {
     if (slots.length >= seats) return;
+    setUndo(null);
     setSlots((prev) => [...prev, { ...BLANK }]);
     setShares((prev) => [...prev, null]);
   }
@@ -189,6 +218,21 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
     return null;
   });
   const anyPool = entries.some((entry) => entry !== null && typeof entry !== 'string');
+
+  // SerpentX: the rows as the board would store them, to say what a save does.
+  function boardView(rowSlots: Slot[], rowShares: Shares): { endpoints: (Endpoint | null)[]; weights: number[] } {
+    const rows = rowSlots.map((slot, i) => {
+      const entry = entryOf(slot);
+      return entry === null || typeof entry === 'string' ? null : { ...entry, weight: rowShares[i] ?? 0 };
+    });
+    const { pool, extra } = packPools(rows, seats);
+    const stored = [...pool, ...(extra ?? [])];
+    const all = Array.from({ length: seats }, (_, i) => stored[i] ?? null);
+    return { endpoints: all.map((row) => (row ? endpointOf(row) : null)), weights: all.map((row) => row?.weight ?? 0) };
+  }
+  const [base, setBase] = useState(() => boardView(slots, shares));
+  const now = boardView(slots, shares);
+  const effect = saveEffect(base.endpoints, now.endpoints, now.weights.some((weight, i) => weight !== base.weights[i]));
 
   async function save(event: TargetedEvent<HTMLFormElement, SubmitEvent>): Promise<void> {
     event.preventDefault();
@@ -218,7 +262,10 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
       entry === null || typeof entry === 'string' ? null : { ...entry, weight: current[i] ?? 0 }
     );
     const { pool, extra } = packPools(rows, seats);
-    await saveConfig(extra === undefined ? { pool } : { pool, extra_pool: extra });
+    if (await saveConfig(extra === undefined ? { pool } : { pool, extra_pool: extra })) {
+      setBase(boardView(slots, current));
+      setUndo(null);
+    }
   }
 
   function roleOf(i: number): string {
@@ -275,7 +322,7 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
                       disabled={i === 0}
                       onClick={() => move(i, -1)}
                       aria-label={`Move pool ${i + 1} up`}
-                      title="Move up"
+                      title="Move up. Saving a new order reconnects the pools that moved and restarts their counters."
                     >
                       ↑
                     </button>
@@ -285,7 +332,7 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
                       disabled={i === slots.length - 1}
                       onClick={() => move(i, 1)}
                       aria-label={`Move pool ${i + 1} down`}
-                      title="Move down"
+                      title="Move down. Saving a new order reconnects the pools that moved and restarts their counters."
                     >
                       ↓
                     </button>
@@ -332,15 +379,29 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
                       <span class="poolTrust">Trust pool (skip authority check)</span>
                     ) : (
                       // Sv2 carries no password, so its box stays empty and offers no hint.
-                      <input
-                        id={`pool${i}pass`}
-                        class="poolInp"
-                        type="password"
-                        value={parsed.sv2 ? '' : slot.pass}
-                        onInput={(e) => patch(i, 'pass', e.currentTarget.value)}
-                        placeholder={parsed.sv2 ? '' : 'x'}
-                        disabled={parsed.sv2}
-                      />
+                      <span class="passWrap">
+                        <input
+                          id={`pool${i}pass`}
+                          class="poolInp"
+                          // Preact types a password input apart from a text one; the
+                          // element takes either at run time.
+                          type={(reveal.includes(i) ? 'text' : 'password') as 'text'}
+                          value={parsed.sv2 ? '' : slot.pass}
+                          onInput={(e) => patch(i, 'pass', e.currentTarget.value)}
+                          placeholder={parsed.sv2 ? '' : 'x'}
+                          disabled={parsed.sv2}
+                        />
+                        {!parsed.sv2 && (
+                          <button
+                            type="button"
+                            class="linkBtn passShow"
+                            onClick={() => setReveal((prev) => (prev.includes(i) ? prev.filter((row) => row !== i) : [...prev, i]))}
+                            aria-label={reveal.includes(i) ? `Hide pool ${i + 1} password` : `Show pool ${i + 1} password`}
+                          >
+                            {reveal.includes(i) ? 'Hide' : 'Show'}
+                          </button>
+                        )}
+                      </span>
                     )}
                     <small class="pcHint">
                       {parsed.sv2 ? 'Stratum V2 pools use no password.' : 'Most pools accept anything. Leave it blank if unsure.'}
@@ -377,10 +438,11 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
                       %
                     </span>
                     <button type="button" class="linkBtn" onClick={() => setShares(withoutShare(shares, i))}>
-                      Make it a backup
+                      Use as backup only
                     </button>
                   </div>
                 )}
+                {share !== null && shareWarning(share) && <p class="pcWarn">{shareWarning(share)}</p>}
                 {share === null && split && (
                   <p class="pcBackup">
                     Backup: mines only when every pool with a share is down.{' '}
@@ -393,6 +455,22 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
               </div>
             );
           })}
+          {undo && (
+            <p class="pcUndo">
+              Pool {undo.row + 1} removed.{' '}
+              <button
+                type="button"
+                class="linkBtn"
+                onClick={() => {
+                  setSlots(undo.slots);
+                  setShares(undo.shares);
+                  setUndo(null);
+                }}
+              >
+                Undo
+              </button>
+            </p>
+          )}
           {slots.length < seats && (
             <button type="button" class="pcAdd" onClick={addPool}>
               + Add a pool
@@ -424,7 +502,12 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
                 )
               )}
             </div>
-            <p class="poolTotal ok">Adds up to 100 %</p>
+            <p class="poolTotal ok">
+              {hashrate
+                ? `At the current ${fmtHr(hashrate)}: ` +
+                  shares.flatMap((share, i) => (share === null ? [] : [`Pool ${i + 1} ≈ ${fmtHr((hashrate * share) / 100)}`])).join(' · ')
+                : 'Adds up to 100 %'}
+            </p>
             <button
               type="button"
               class="linkBtn"
@@ -440,7 +523,10 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
             ? 'Every pool with a share mines at the same time and gets that part of the work. Changing only the shares keeps every pool connected.'
             : 'The miner mines the first pool and moves down the list only when it cannot reach it. Use the arrows to change the order.'}
         </p>
-        <button type="submit">Save pools</button>
+        <div class={'saveBar' + (effect ? ' dirty' : '')}>
+          <span class="saveMsg">{effect ? `Unsaved changes. ${effect}` : 'No unsaved changes.'}</span>
+          <button type="submit">Save pools</button>
+        </div>
       </form>
     </>
   );
