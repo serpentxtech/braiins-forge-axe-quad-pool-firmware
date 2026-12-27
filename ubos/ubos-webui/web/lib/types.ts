@@ -84,6 +84,8 @@ export interface Info {
   vrm_temp_c?: number | null;
   /** Share counters of each pool slot since boot, by slot. */
   pool_stats?: PoolStats[];
+  /** SerpentX: the best share difficulty this miner ever reached, kept across restarts; 0 before the first. */
+  best_ever?: number;
   /** Bitmask of live pool slots: bit N set means slot N is alive. */
   pools?: number;
   net_confirm_seconds?: number;

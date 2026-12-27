@@ -55,10 +55,13 @@ pub enum Message {
     /// Store and put in force the error guard settings. The sender has
     /// validated them.
     SetErrorGuard(ErrorGuard),
-    /// `SerpentX`: store and put in force pool 4, or clear it, then bump
-    /// the generation so its session and the scheduler weights follow.
-    /// The sender has validated it.
+    /// `SerpentX`: store and put in force pool 4, or clear it. The sender
+    /// has validated it and sends an [`Message::Update`] right after, whose
+    /// generation bump makes the sessions and the split read both at once.
     SetExtraPool(Option<PoolEntry>),
+    /// `SerpentX`: keep this share difficulty as the miner's best, when it
+    /// beats the one stored.
+    RecordBestShare(u64),
     /// The error guard's step: move a fixed tuning from `from` to `to`,
     /// down or back up, persist and publish it without reconnecting the
     /// pools. Applied only while the committed tuning is fixed at `from`,

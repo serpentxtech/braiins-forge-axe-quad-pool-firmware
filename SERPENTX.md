@@ -162,7 +162,7 @@ This build's own factory reset clears them.
    that says what saving will do ("Saving reconnects Pool 4", "Saving keeps
    every pool connected"), an Undo after removing a pool, a Show button on
    the password, and "Use as backup only" in place of "Make it a backup".
-   The System page and the footer name the release (SerpentX Quad Pool 1.0).
+   The System page and the footer name the release (`web/lib/release.ts`).
    The Error guard page explains itself in three points, greyed fields on
    Error guard and Lighting say why they are greyed, and the Network page
    explains DHCP and what Apply does. The dashboard gzip budget is 40 KiB.
@@ -173,6 +173,24 @@ This build's own factory reset clears them.
      `ubos/ubos-webui/web/lib/{split,types,api,release}.ts` (`release.ts` new),
      `ubos/ubos-webui/web/{app,components/ConfigPools,components/Dashboard,components/ConfigSystem,components/ConfigGuard,components/ConfigLighting,components/ConfigNetwork}.tsx`,
      `ubos/ubos-webui/src/tests/dashboard.rs`, `ubos/ubos-webui/dev/mock.ts`.
+
+10. **Best share ever, and tidier pool saves.** The dashboard shows the best
+    share the miner ever found, over every pool, kept through restarts and
+    updates. It is stored under key 0x45, which stock firmware ignores, and
+    only when it is beaten, so the flash sees a few tens of writes a year.
+    The miner checks every 15 seconds, so a power cut can lose a record
+    found in the last 15. A factory reset clears it. `/api/info` carries it
+    as `best_ever`. A Pools save now stores pool 4 ahead of the other three
+    and tells the sessions and the split once, so they read all four
+    together, and boot loads pool 4 before anything reads the pool list. A
+    stored pool 4 that cannot be read is logged, and a build whose fee pool
+    holds the fourth seat no longer stores one.
+   - Code: `ubos/ubos-config/src/best_share.rs` and its tests (new),
+     `ubos/ubos-config/src/{lib,message,preview,extra_pool}.rs`,
+     `ubos/ubos-config/src/tests/preview.rs`,
+     `ubos/stratum-client/src/metrics.rs`,
+     `ubos/ubos-api/src/{error_rate,rest,schema/info}.rs`,
+     `ubos/ubos-webui/web/components/{Dashboard,ConfigSystem}.tsx`.
 
 Per-chip clock trims were tried and removed before release. The reason given
 at the time was that the four chips sit in four series voltage domains. That
@@ -202,7 +220,7 @@ and `src/tests/hashing.rs` (share difficulty), `ubos/ubos-webui/web/app.tsx`,
 (gzip budget 28 KiB to 40 KiB),
 `ubos/ubos-webui/web/components/{Chart,Config,ConfigMining,ConfigNetwork,ConfigPools,ConfigSystem,ConfigThermal,Dashboard}.tsx`,
 `ubos/ubos-webui/web/lib/{types,store}.ts`, `ubos/ubos-webui/web/styles/index.css`,
-`ubos/ubos-config/src/tests/{fee_slot,validation}.rs`,
+`ubos/ubos-config/src/tests/{fee_slot,preview,validation}.rs`,
 `ubos/ubos-mining/src/{scheduler,serial}.rs`,
 `ubos/ubos-mining/src/tests/scheduler.rs`, `ubos/ubos-config/src/pool.rs`,
 `ubos/ubos-firmware/src/stratum.rs`.

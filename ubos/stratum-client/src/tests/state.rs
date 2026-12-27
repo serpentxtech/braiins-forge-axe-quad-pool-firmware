@@ -279,6 +279,7 @@ rusty_fork_test! {
         assert_eq!(best(1), 1_000_000_000_000);
         assert_eq!(best(2), 7);
         assert_eq!(best(0), 0, "a slot with no share has no best");
+        assert_eq!(crate::metrics::best_share(), 1_000_000_000_000, "the best of every slot");
         // An index past the table is ignored rather than panicking.
         crate::metrics::record_best_share(usize::MAX, 9);
     }

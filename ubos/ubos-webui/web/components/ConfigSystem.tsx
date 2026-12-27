@@ -285,7 +285,7 @@ export default function ConfigSystem({ api, boardNotice }: ConfigSystemProps) {
           <>
             <p class="modalWarn">
               This erases every setting: all your pools and wallet addresses, the login, network, tuning, lighting and
-              the error guard. The miner restarts on DHCP with the default login. It cannot be undone.
+              the error guard, and your best share record. The miner restarts on DHCP with the default login. It cannot be undone.
             </p>
             <div class="modalBtns">
               <button type="button" class="btnDanger" onClick={factoryReset}>

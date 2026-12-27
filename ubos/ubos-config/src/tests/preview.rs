@@ -57,6 +57,7 @@ fn context(runner: &Runner) -> Context<'_, Memory> {
         committed: default_config(),
         defaults: &DEFAULTS,
         default_tuning: DefaultTuning::Fixed,
+        reset: false,
     }
 }
 
@@ -349,5 +350,91 @@ rusty_fork_test! {
 
         assert_eq!(handle.pending_seconds_remaining(), 0);
         assert_eq!(handle.pending_mode_is_static(), None);
+    }
+}
+
+rusty_fork_test! {
+    // `SerpentX`: a better share is stored and put in force.
+    #[test]
+    fn a_better_share_is_stored() {
+        let (runner, handle) = take();
+        let mut context = context(&runner);
+
+        send(handle, Message::RecordBestShare(9_000));
+        block_on(Settled.run(&mut context));
+
+        assert_eq!(handle.best_share(), 9_000);
+        assert_eq!(block_on(crate::best_share::load(&mut context.storage)), 9_000);
+    }
+
+    // `SerpentX`: a share that does not beat the record writes nothing.
+    #[test]
+    fn a_share_that_does_not_beat_the_record_writes_nothing() {
+        let (runner, handle) = take();
+        let mut context = context(&runner);
+        crate::best_share::publish(9_000);
+
+        for difficulty in [8_999, 9_000] {
+            send(handle, Message::RecordBestShare(difficulty));
+            block_on(Settled.run(&mut context));
+        }
+
+        assert_eq!(handle.best_share(), 9_000);
+        assert!(!context.storage.records.contains_key(&crate::best_share::BEST_SHARE_KEY));
+    }
+
+    // `SerpentX`: a preview that waits for its confirm keeps waiting.
+    #[test]
+    fn a_better_share_leaves_a_preview_armed() {
+        let (runner, handle) = take();
+        let mut context = context(&runner);
+        let mut live = handle.subscribe_network();
+        let pending = pending(static_network(50), &mut live);
+
+        send(handle, Message::RecordBestShare(9_000));
+        let next = block_on(pending.run(&mut context));
+
+        assert!(matches!(next, PendingNext::Stay(_)));
+        assert_eq!(handle.best_share(), 9_000);
+    }
+
+    // `SerpentX`: a factory reset clears the record, and the miner, which
+    // hashes on until the reboot, cannot write its old best back.
+    #[test]
+    fn a_factory_reset_clears_the_best_share_for_good() {
+        let (runner, handle) = take();
+        let mut context = context(&runner);
+        send(handle, Message::RecordBestShare(9_000));
+        block_on(Settled.run(&mut context));
+
+        send(handle, Message::FactoryReset);
+        block_on(Settled.run(&mut context));
+        assert_eq!(handle.best_share(), 0);
+
+        send(handle, Message::RecordBestShare(9_000));
+        block_on(Settled.run(&mut context));
+        assert_eq!(handle.best_share(), 0);
+        assert_eq!(block_on(crate::best_share::load(&mut context.storage)), 0);
+    }
+
+    // `SerpentX`: a Pools save sends pool 4 ahead of the config, and only
+    // the config bumps the generation, so the sessions and the split read
+    // all four pools at once and once.
+    #[test]
+    fn pool_4_waits_for_the_config_to_bump_the_generation() {
+        let (runner, handle) = take();
+        let mut context = context(&runner);
+        let entry = default_config().pool.first().cloned();
+        assert!(entry.is_some(), "the defaults name a pool");
+        let before = crate::GENERATION_WATCH.try_get();
+
+        send(handle, Message::SetExtraPool(entry.clone()));
+        block_on(Settled.run(&mut context));
+        assert_eq!(handle.extra_pool(), entry);
+        assert_eq!(crate::GENERATION_WATCH.try_get(), before);
+
+        send(handle, Message::Update(default_config()));
+        block_on(Settled.run(&mut context));
+        assert_ne!(crate::GENERATION_WATCH.try_get(), before);
     }
 }

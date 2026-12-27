@@ -183,6 +183,17 @@ pub fn record_best_share(pool_index: usize, difficulty: u64) {
     }
 }
 
+/// `SerpentX`: the best share difficulty since boot over every pool slot,
+/// `0` before the first.
+#[must_use]
+pub fn best_share() -> u64 {
+    POOL_METRICS
+        .iter()
+        .map(|metrics| metrics.best_share.load(Ordering::Relaxed))
+        .max()
+        .unwrap_or(0)
+}
+
 static TAKEN: ubos_core::take_once::TakeOnce = ubos_core::take_once::TakeOnce::new("stratum");
 
 /// Reader-side handle to the pool counters. It holds no data, because the

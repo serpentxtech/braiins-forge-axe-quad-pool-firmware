@@ -116,6 +116,9 @@ struct Context<'a, S> {
     committed: Config,
     defaults: &'a HashboardDefaults,
     default_tuning: DefaultTuning,
+    /// `SerpentX`: a factory reset ran and the reboot is on its way, so
+    /// the best share it cleared is not written back.
+    reset: bool,
 }
 
 /// Run the network preview machine for the config task, from
@@ -133,6 +136,7 @@ pub(crate) async fn run<S: Storage>(
         committed,
         defaults,
         default_tuning,
+        reset: false,
     };
     let mut state = PreviewState::Settled(Settled);
     loop {
@@ -185,6 +189,7 @@ impl<S: Storage> Context<'_, S> {
     /// Reset the configuration to the defaults of the board and ask for
     /// the reboot that follows a factory reset.
     async fn factory_reset(&mut self) {
+        self.reset = true;
         self.committed = crate::factory_reset(
             self.runner,
             &mut self.storage,
@@ -216,17 +221,29 @@ impl<S: Storage> Context<'_, S> {
         info!("config: error guard updated");
     }
 
-    /// `SerpentX`: store pool 4 and put it in force, then bump the
-    /// generation: its session reads the slot again, and the weights
-    /// watcher hands the scheduler its share. A failed store still puts it
-    /// in force, until the next boot.
+    /// `SerpentX`: store pool 4 and put it in force. The config update
+    /// that follows it bumps the generation, so one save is one change to
+    /// the sessions and the split. A failed store still puts it in force,
+    /// until the next boot.
     async fn set_extra_pool(&mut self, entry: Option<crate::PoolEntry>) {
         if !crate::extra_pool::store(entry.as_ref(), &mut self.storage).await {
             warn!("config: pool 4 store failed, in force until reboot only");
         }
         crate::extra_pool::publish(entry);
-        crate::bump_generation();
         info!("config: pool 4 updated");
+    }
+
+    /// `SerpentX`: store `difficulty` as the best share when it beats the
+    /// record. A failed store still puts it in force, until the next boot.
+    async fn record_best_share(&mut self, difficulty: u64) {
+        if self.reset || difficulty <= crate::best_share::current() {
+            return;
+        }
+        if !crate::best_share::store(difficulty, &mut self.storage).await {
+            warn!("config: best share store failed, in force until reboot only");
+        }
+        crate::best_share::publish(difficulty);
+        info!("config: new best share, difficulty {}", difficulty);
     }
 
     /// Move the committed fixed tuning from `from` to `to`, when it still
@@ -306,6 +323,7 @@ impl<S: Storage> State<Context<'_, S>> for Settled {
             Message::SetLighting(lighting) => context.set_lighting(lighting).await,
             Message::SetErrorGuard(guard) => context.set_error_guard(guard).await,
             Message::SetExtraPool(entry) => context.set_extra_pool(entry).await,
+            Message::RecordBestShare(difficulty) => context.record_best_share(difficulty).await,
             Message::GuardFixedFrequency { from, to } => {
                 context.guard_fixed_frequency(from, to).await;
             }
@@ -390,6 +408,10 @@ impl Pending {
             }
             Message::SetExtraPool(entry) => {
                 context.set_extra_pool(entry).await;
+                PendingNext::Stay(self)
+            }
+            Message::RecordBestShare(difficulty) => {
+                context.record_best_share(difficulty).await;
                 PendingNext::Stay(self)
             }
             Message::GuardFixedFrequency { from, to } => {

@@ -464,6 +464,15 @@ pub async fn run_error_rate(
     let mut baseline = Baseline::default();
     let mut fault_logged = false;
     loop {
+        // `SerpentX`: this task already wakes at a slow, steady pace, so it
+        // also hands a new best share to the config task to store. A power
+        // cut loses at most one sample interval of it.
+        let best_share = stratum_client::metrics::best_share();
+        if best_share > config.best_share() {
+            config
+                .send(ubos_config::Message::RecordBestShare(best_share))
+                .await;
+        }
         let chains = mining.chains();
         let present_count = chains
             .iter()

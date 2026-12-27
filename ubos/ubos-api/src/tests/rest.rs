@@ -42,7 +42,7 @@ use ubos_mining::stats::ChainPresence;
 
 /// Pinned exactly, so a field addition that still fits the buffer is
 /// noticed here.
-const WORST_CASE_INFO_BODY_LEN: usize = 3164;
+const WORST_CASE_INFO_BODY_LEN: usize = 3197;
 
 /// A `&'static str` of `len` copies of `text`. [`ApiInfo`] takes
 /// `&'static str`, and a leak in a test costs nothing.
@@ -107,6 +107,7 @@ fn api_info_body_fits_in_buffer() {
             ubos_config::POOL_SLOTS,
         )
         .collect(),
+        best_ever: u64::MAX,
         pools: u8::MAX,
         net_confirm_seconds: u64::MAX,
         running: true,
@@ -181,6 +182,7 @@ fn api_info_body_fits_in_buffer() {
          \"psu_output_ma\":{max_u32},\
          \"vrm_temp_c\":{chain_hottest_c},\
          \"pool_stats\":[{pool_stats}],\
+         \"best_ever\":{max_u64},\
          \"pools\":{max_u8},\
          \"net_confirm_seconds\":{max_u64},\
          \"running\":true,\
@@ -271,6 +273,7 @@ fn api_info_without_ota_leaves_the_key_out() {
         psu_output_ma: None,
         vrm_temp_c: None,
         pool_stats: heapless::Vec::new(),
+        best_ever: 0,
         pools: 0,
         net_confirm_seconds: 0,
         running: false,

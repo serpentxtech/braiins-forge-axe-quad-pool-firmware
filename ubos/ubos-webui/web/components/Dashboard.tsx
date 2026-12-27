@@ -468,6 +468,16 @@ export default function Dashboard({ shown }: DashboardProps) {
         </div>
         <StatCard label="Time UTC" value={info?.time ? info.time.replace(/ UTC$/, '') : '–'} />
         {temperature?.ambient != null && <StatCard label="Ambient Temperature" value={temperature.ambient + ' °C'} />}
+        {/* SerpentX: full width where the ambient card fills the row before it. */}
+        <StatCard
+          label="Best share ever"
+          wide={temperature?.ambient != null}
+          value={
+            <span title="The highest difficulty any share of this miner ever reached, over every pool. It is kept through restarts and updates; a factory reset clears it.">
+              {fmtDiff(info?.best_ever ?? 0)}
+            </span>
+          }
+        />
       </aside>
 
       <div class="card pools">

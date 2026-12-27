@@ -59,6 +59,7 @@ function info() {
       { accepted: 1210 + tick, rejected: 0, difficulty: 1024, reconnects: 0, work: 450_000 + tick * 570, best: 2_310_552_901, last_share_s: 40 + (tick % 30) },
       { accepted: 604 + tick, rejected: 2, difficulty: 8192, reconnects: 2, work: 220_000 + tick * 285, best: 0, last_share_s: null },
     ],
+    best_ever: 87_402_118_330,
     pools: 0b1111, // slots 0 to 3 alive
     net_confirm_seconds: 0,
     running: pauseReason === null,

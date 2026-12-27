@@ -84,6 +84,7 @@ mod tests_seed;
 mod tests_schema;
 
 pub mod api;
+pub mod best_share;
 pub mod board;
 pub mod cooling;
 pub mod error_guard;
@@ -391,6 +392,13 @@ impl Handle {
             return extra_pool::current();
         }
         current.pool.get(slot).cloned()
+    }
+
+    /// `SerpentX`: the difficulty of the best share this miner ever stored,
+    /// `0` before the first.
+    #[must_use]
+    pub fn best_share(&self) -> u64 {
+        best_share::current()
     }
 
     /// `SerpentX`: pool 4, or `None`.
@@ -866,11 +874,13 @@ pub async fn run<S: Storage>(
     let committed = load_initial(&mut storage, defaults, info, seed).await;
     // Before the first publish, which the error guard waits for.
     error_guard::publish_baseline(error_guard::load_baseline(&mut storage).await);
+    // `SerpentX`: before the first publish too, so the sessions and the
+    // split never see the stock three pools without pool 4.
+    extra_pool::publish(extra_pool::load(&mut storage).await);
+    best_share::publish(best_share::load(&mut storage).await);
     runner.publish(committed.clone());
     runner.publish_lighting(lighting::load(&mut storage).await);
     error_guard::publish(error_guard::load(&mut storage).await);
-    // `SerpentX`: before the sessions start, which read it at their slot.
-    extra_pool::publish(extra_pool::load(&mut storage).await);
     info!("config: started");
 
     preview::run(runner, storage, committed, defaults, info.default_tuning).await
@@ -1277,6 +1287,10 @@ async fn factory_reset<S: Storage>(
         warn!("config: pool 4 store failed during the factory reset");
     }
     extra_pool::publish(None);
+    if !best_share::store(0, storage).await {
+        warn!("config: best share store failed during the factory reset");
+    }
+    best_share::publish(0);
     runner.publish(config.clone());
     info!("config: factory reset to defaults");
     crate::events::factory_reset();

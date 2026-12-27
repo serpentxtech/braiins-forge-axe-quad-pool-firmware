@@ -122,6 +122,12 @@
       "ApiInfo": {
         "description": "Full snapshot for `GET /api/info`.",
         "properties": {
+          "best_ever": {
+            "description": "`SerpentX`: the highest difficulty a share of this miner ever\nreached, over every pool and across restarts, `0` before the first.\nA factory reset clears it.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "build": {
             "description": "The build id the board stamped: the tip of the checkout it was\nbuilt from and the build time, the same id the package file is\nnamed by.",
             "type": "string"
@@ -363,6 +369,7 @@
           "psu_output_ma",
           "vrm_temp_c",
           "pool_stats",
+          "best_ever",
           "pools",
           "net_confirm_seconds",
           "running",

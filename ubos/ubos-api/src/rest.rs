@@ -245,6 +245,11 @@ impl RestApiService {
                     stats
                 })
                 .collect(),
+            // `SerpentX`: a share found since the last store counts at once.
+            best_ever: self
+                .config
+                .best_share()
+                .max(stratum_client::metrics::best_share()),
             pools: self.stratum.pool_alive_bitmap(),
             net_confirm_seconds: self.config.pending_seconds_remaining(),
             running: matches!(mining_state, Some(ubos_mining::MiningState::Running)),
@@ -505,18 +510,24 @@ impl Service for RestApiService {
                 }
 
                 // `SerpentX`: pool 4 travels beside the stock list and is
-                // stored apart from it, after the config it joins.
-                let extra_pool = update.extra_pool.take().map(|extra| extra.first().cloned());
+                // stored apart from it, ahead of the config, whose update
+                // makes the sessions and the split read both. A build whose
+                // fee pool holds the seat stores none.
+                let extra_pool = update
+                    .extra_pool
+                    .take()
+                    .filter(|_| ubos_config::extra_pool::RUNS_EXTRA_POOL)
+                    .map(|extra| extra.first().cloned());
                 let mut new_config = current;
                 update.apply(&mut new_config);
-                self.config
-                    .send(ubos_config::Message::Update(new_config))
-                    .await;
                 if let Some(entry) = extra_pool {
                     self.config
                         .send(ubos_config::Message::SetExtraPool(entry))
                         .await;
                 }
+                self.config
+                    .send(ubos_config::Message::Update(new_config))
+                    .await;
                 write_json_response(connection, Status::OK, CONFIG_ACK_BODY).await
             }
             ("GET", "/api/lighting") => {

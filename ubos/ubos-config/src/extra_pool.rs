@@ -26,6 +26,7 @@ use core::cell::RefCell;
 
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use ubos_logging::warn;
 
 use crate::pool::{FEE_SLOTS, MAX_POOLS, PoolEntry};
 use crate::storage::{LoadError, Storage};
@@ -126,10 +127,19 @@ pub(crate) fn publish(entry: Option<PoolEntry>) {
 pub(crate) async fn load<S: Storage>(storage: &mut S) -> Option<PoolEntry> {
     let mut buffer = [0u8; EXTRA_POOL_BUFFER_SIZE];
     match storage.load(EXTRA_POOL_KEY, &mut buffer).await {
-        Ok(Some(record)) => ExtraPool::decode::<S::Error>(record)
-            .ok()
-            .and_then(|extra| extra.entry),
-        Ok(None) | Err(_) => None,
+        Ok(Some(record)) => {
+            if let Ok(extra) = ExtraPool::decode::<S::Error>(record) {
+                extra.entry
+            } else {
+                warn!("config: the stored pool 4 does not decode, running without it");
+                None
+            }
+        }
+        Ok(None) => None,
+        Err(_) => {
+            warn!("config: pool 4 load failed, running without it");
+            None
+        }
     }
 }
 
