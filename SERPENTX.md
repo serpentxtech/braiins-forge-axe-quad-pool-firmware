@@ -191,6 +191,13 @@ This build's own factory reset clears them.
      `ubos/stratum-client/src/metrics.rs`,
      `ubos/ubos-api/src/{error_rate,rest,schema/info}.rs`,
      `ubos/ubos-webui/web/components/{Dashboard,ConfigSystem}.tsx`.
+11. **Truer pool status.** The line over the pool cards says the work moved to
+    another pool only when it did, names the backup being mined, and says so
+    when no pool is mining. A backup that takes over from a whole split reads
+    Mining. The Pools page refuses an address with a space in it, and moving
+    or removing a pool hides a password that was shown.
+   - Code: `ubos/ubos-webui/web/lib/split.ts`,
+     `ubos/ubos-webui/web/components/{ConfigPools,Dashboard}.tsx`.
 
 Per-chip clock trims were tried and removed before release. The reason given
 at the time was that the four chips sit in four series voltage domains. That
@@ -237,10 +244,10 @@ Configuration > System > Firmware, or hold BOOT, tap RESET and copy the
 official `.uf2` to the drive that appears. The RP2350 boot ROM cannot be
 overwritten, so the USB path always works.
 
-The pool shares of pools 1 to 3 are stock config, so stock firmware keeps
-mining that split. Stock never reads pool 4, so it drops out; its share goes
-to the other pools by their ratio. A save on the stock Pools page sends no
-shares and sets failover again. Pool 4 stays stored while stock runs, and
+Stock firmware mines one pool at a time on this board: pool 1, with pools 2
+and 3 as backups. The shares of pools 1 to 3 stay in the config unread, so
+the split is back with this firmware, unless you save the stock Pools page,
+which clears them. Stock never reads pool 4. Pool 4 stays stored while stock runs, and
 comes back with this firmware. If only one pool has a share by then, the
 board mines one pool at a time, in list order, with pool 4 last.
 

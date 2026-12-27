@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import Chart from './Chart';
 import { setPoolKey, tempKey, useDash } from '../lib/store';
 import { getConfig } from '../lib/api';
-import { POOL_COLORS, fmtAgo, fmtDiff, modeLabel, modeOf, poolStatus, sharesOf } from '../lib/split';
+import { POOL_COLORS, downNotes, fmtAgo, fmtDiff, minedSlot, modeLabel, modeOf, poolStatus, sharesOf } from '../lib/split';
 import { fmtHr, fmtUp, fmtPower, fmtVolts } from '../lib/format';
 import { MC_PER_C, MINING_STATE_CLASS, MINING_STATE_LABEL, PAUSE_LABEL, SOURCE_LABEL, SOURCES } from '../lib/types';
 import type { ChainInfo, CoolingConfig, ErrorRate, Info, PoolStats, Source, Statistic } from '../lib/types';
@@ -318,7 +318,7 @@ export default function Dashboard({ shown }: DashboardProps) {
   // pool the chains mine.
   function liveFraction(slot: number): number | null {
     if (splitting) return fractions?.[slot] ?? null;
-    return info?.running && info.chains?.some((chain) => chain.pool === slot) ? 1 : 0;
+    return running && mined === slot ? 1 : 0;
   }
 
   function roleText(slot: number): string {
@@ -330,30 +330,31 @@ export default function Dashboard({ shown }: DashboardProps) {
 
   // SerpentX: status from the stored split and the link, not from which pool
   // the last 1 s tick went to, so it does not flicker while splitting.
+  const alive = poolCfg.map((_, slot) => ((((info?.pools ?? 0) | 0) >> slot) & 1) === 1);
+  const running = !!info?.running && !info.paused;
+  const weights = poolCfg.map((meta) => meta?.weight ?? 0);
+  // SerpentX: the one pool the miner is on, while no split runs.
+  const mined = minedSlot(alive, weights, info?.chains?.map((chain) => chain.pool) ?? []);
+
   function poolState(slot: number): Status {
-    const mask = (info?.pools ?? 0) | 0;
-    const meta = poolCfg[slot];
     return poolStatus({
-      alive: ((mask >> slot) & 1) === 1,
-      running: !!info?.running && !info.paused,
-      share: splitting && !!meta && meta.weight > 0,
-      mined: !splitting && !!info?.chains?.some((chain) => chain.pool === slot),
+      alive: alive[slot],
+      running,
+      share: splitting && weights[slot] > 0,
+      mined: mined === slot,
       primary: !splitting && slot === 0,
     });
   }
 
   // SerpentX: the pools meant to be mining that are down, named in the
   // Pools header so a dropped pool is hard to miss.
-  const downPools = info ? poolCfg.flatMap((meta, slot) => (meta && poolState(slot).cls === 'down' ? [slot + 1] : [])) : [];
-  const downText =
-    downPools.length === 0
-      ? ''
-      : `${downPools.length === 1 ? 'Pool' : 'Pools'} ${downPools.join(', ')} ${downPools.length === 1 ? 'is' : 'are'} down. ` +
-        (splitting
-          ? downPools.length === 1
-            ? 'Its share goes to the other pools until it is back.'
-            : 'Their shares go to the other pools until they are back.'
-          : 'The miner has moved to a backup pool.');
+  const downText = downNotes({
+    down: info ? poolCfg.flatMap((meta, slot) => (meta && poolState(slot).cls === 'down' ? [slot] : [])) : [],
+    splitting,
+    sharesUp: weights.some((weight, slot) => weight > 0 && alive[slot]),
+    mining: mined,
+    running,
+  });
 
   return (
     <>
@@ -487,9 +488,9 @@ export default function Dashboard({ shown }: DashboardProps) {
           </div>
           <a class="plink" href="#config/pools">Configure</a>
         </div>
-        {downText && (
+        {downText.banner && (
           <p class="pdown" role="alert">
-            {downText}
+            {downText.banner}
           </p>
         )}
         {loaded && poolCfg.every((meta) => !meta) && (
@@ -508,7 +509,7 @@ export default function Dashboard({ shown }: DashboardProps) {
             const hr = fraction != null && fraction > 0 && info?.hashrate != null ? fmtHr(info.hashrate * fraction) : '—';
             return (
               <div
-                class={'pcd ' + st.cls + (backup ? ' backup' : '')}
+                class={'pcd ' + st.cls + (backup && st.text !== 'Mining' ? ' backup' : '')}
                 key={slot}
                 style={{ '--pc': POOL_COLORS[slot] }}
               >
@@ -538,12 +539,8 @@ export default function Dashboard({ shown }: DashboardProps) {
                     </div>
                   </>
                 )}
-                {st.cls === 'down' && (
-                  <div class="pcdWork pcdDown">
-                    {splitting ? 'Down: its share is going to the other pools' : 'Down: the miner is on a backup pool'}
-                  </div>
-                )}
-                {backup && st.cls !== 'off' && (
+                {st.cls === 'down' && downText.card && <div class="pcdWork pcdDown">{downText.card}</div>}
+                {st.cls === 'standby' && (
                   <div class="pcdWork">{splitting ? 'Standing by: mines only if every pool with a share is down' : 'Takes over if the pools above go down'}</div>
                 )}
                 <dl class="pcdStats">

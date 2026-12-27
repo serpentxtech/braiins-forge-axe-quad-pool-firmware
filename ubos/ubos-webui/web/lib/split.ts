@@ -356,6 +356,58 @@ export function poolStatus({ alive, running, share, mined, primary }: PoolFacts)
   return { text: 'Standing by', cls: 'standby' };
 }
 
+/**
+ * The slot the miner fell back to: the pool the chains mine, when no pool
+ * with a share is up to split the work, or when it mines one pool at a time.
+ * `null` while a split runs, or while the chains' pool is down.
+ */
+export function minedSlot(alive: boolean[], weights: number[], chainPools: (number | null | undefined)[]): number | null {
+  if (modeOf(weights) > 1 && weights.some((weight, slot) => weight > 0 && alive[slot])) return null;
+  return chainPools.find((slot): slot is number => slot != null && !!alive[slot]) ?? null;
+}
+
+/** What the dashboard knows when it says which pools are down. */
+export interface DownFacts {
+  /** The slots of the pools meant to be mining that are down. */
+  down: number[];
+  splitting: boolean;
+  /** A split still has a pool with a share that is up. */
+  sharesUp: boolean;
+  /** The slot the miner fell back to; see `minedSlot`. */
+  mining: number | null;
+  /** False while mining is paused or stopped. */
+  running: boolean;
+}
+
+/** The line over the pool cards, and the one on each card that is down. It claims a takeover only when there is one. */
+export function downNotes({ down, splitting, sharesUp, mining, running }: DownFacts): { banner: string; card: string } {
+  if (down.length === 0) return { banner: '', card: '' };
+  const one = down.length === 1;
+  const numbers = down.map((slot) => String(slot + 1));
+  const who = one ? `Pool ${numbers[0]} is down` : `Pools ${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]} are down`;
+  if (!running) return { banner: `${who}.`, card: '' };
+  const back = one ? 'it is back' : 'they are back';
+  if (splitting && sharesUp) {
+    return {
+      banner: `${who}. ${one ? 'Its share goes' : 'Their shares go'} to the other pools until ${back}.`,
+      card: 'Down: its share is going to the other pools',
+    };
+  }
+  if (mining !== null) return { banner: `${who}. The miner is on Pool ${mining + 1} until ${back}.`, card: `Down: the miner is on Pool ${mining + 1}` };
+  return {
+    banner: `${who}, and no other pool is mining. Check the pool addresses and your internet connection.`,
+    card: 'Down: no other pool is mining',
+  };
+}
+
+const ADDR_RE = /^([^:/\s]+)(?::(\d+))?$/;
+
+/** The host and port of a typed `host:port`, or `null` when it cannot be one. */
+export function parseAddr(text: string): { host: string; port: number | undefined } | null {
+  const match = text.match(ADDR_RE);
+  return match ? { host: match[1], port: match[2] ? +match[2] : undefined } : null;
+}
+
 /** A note for a share under 5 %, which gets work in short bursts far apart. */
 export function shareWarning(share: number): string | null {
   if (share >= 5) return null;

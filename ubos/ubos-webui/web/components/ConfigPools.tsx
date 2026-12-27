@@ -11,6 +11,7 @@ import {
   modeOf,
   modeShares,
   packPools,
+  parseAddr,
   rebalance,
   saveEffect,
   shareWarning,
@@ -22,7 +23,6 @@ import {
 import type { Endpoint, PoolMode, Shares } from '../lib/split';
 import type { PoolConfig, PoolProtocol } from '../lib/types';
 
-const ADDR_RE = /^([^:/]+)(?::(\d+))?$/;
 const URL_RE = /^(?:(stratum2?\+tcp):\/\/)?([^/]*)(?:\/(.*))?$/;
 const DEFAULT_PORT = 3333;
 
@@ -92,9 +92,9 @@ interface PoolPatch {
 function entryOf(slot: Slot): PoolPatch | string | null {
   if (!slot.url.trim()) return null;
   const parsed = parseUrl(slot.url);
-  const match = parsed.hostport.match(ADDR_RE);
-  if (!match) return 'This does not look like a pool address. It should read like stratum+tcp://pool.example.com:3333';
-  const port = match[2] ? +match[2] : DEFAULT_PORT;
+  const addr = parseAddr(parsed.hostport);
+  if (!addr) return 'This does not look like a pool address. It should read like stratum+tcp://pool.example.com:3333';
+  const port = addr.port ?? DEFAULT_PORT;
   if (port < 1 || port > 65535) return 'The port after the colon must be from 1 to 65535';
   let protocol: PoolProtocol;
   if (parsed.sv2) {
@@ -107,7 +107,7 @@ function entryOf(slot: Slot): PoolPatch | string | null {
   } else {
     protocol = { Sv1: { password: slot.pass || null } };
   }
-  return { host: match[1], port, user: slot.user || '', protocol, weight: 0 };
+  return { host: addr.host, port, user: slot.user || '', protocol, weight: 0 };
 }
 
 /** SerpentX: a saved or typed pool as the board compares it for a reconnect. */
@@ -189,6 +189,7 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
       return next;
     };
     setSlots(swap);
+    setReveal([]);
     setShares(swap);
     setTyping(null);
     setUndo(null);
@@ -200,6 +201,7 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
     const nextSlots = slots.filter((_, idx) => idx !== i);
     setSlots(nextSlots.length ? nextSlots : [{ ...BLANK }]);
     setShares(nextSlots.length ? nextShares : [null]);
+    setReveal([]);
     setTyping(null);
   }
 
@@ -464,6 +466,7 @@ export default function ConfigPools({ pools, extraPool, fee, feePermille }: Conf
                 onClick={() => {
                   setSlots(undo.slots);
                   setShares(undo.shares);
+                  setReveal([]);
                   setUndo(null);
                 }}
               >

@@ -15,4 +15,4 @@
 
 // SerpentX: the release name the System page and the footer show, so a
 // user can tell which firmware they run. Bump it with each release.
-export const SERPENTX_RELEASE = 'SerpentX Quad Pool 1.1';
+export const SERPENTX_RELEASE = 'SerpentX Quad Pool 1.2';
