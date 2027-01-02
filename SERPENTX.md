@@ -221,6 +221,12 @@ This build's own factory reset clears them.
    - Code: `ubos/ubos-mdns`, `ubos/ubos-cooling`, `ubos/ubos-psu/src/gated.rs`,
      `ubos/ubos-temperature`, `ubos/stratum-v1`,
      `ubos/mining-protocol/src/error.rs`, `ubos/ubos-net`.
+13. **The .local name follows an address change.** When the board's IP
+    address changed while it was running, its `.local` name kept pointing to
+    the old address until a reboot. The board now checks its address every
+    two seconds and announces the new one. This is a SerpentX change, also
+    offered to Braiins as `forge-micro` pull request 3.
+   - Code: `ubos/ubos-mdns/src/responder.rs` and its tests.
 
 Per-chip clock trims were tried and removed before release. The reason given
 at the time was that the four chips sit in four series voltage domains. That
@@ -264,7 +270,8 @@ Also modified, for item 12: `docs/NET_ADDRESS_OWNERSHIP.md`,
 `ubos/ubos-temperature/src/{lib,lm75a,tmp102}.rs` and
 `ubos/ubos-temperature/src/tests/{lib,lm75a,tmp102}.rs`. The new files
 `ubos/ubos-net/src/tests/net.rs` and `ubos/ubos-psu/src/tests/gated.rs` are
-Braiins' and keep their notice.
+Braiins' and keep their notice. Item 13 also changes
+`ubos/ubos-mdns/src/tests/responder.rs`.
 
 ## Building
 
