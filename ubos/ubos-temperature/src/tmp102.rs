@@ -36,11 +36,20 @@ mod tests;
 /// works while nothing has moved the pointer.
 const REG_TEMPERATURE: u8 = 0x00;
 
-/// The part measures −40..125 °C. The window is wider on both sides, so a
-/// bus glitch that decodes to an impossible temperature is caught and a
-/// valid near-limit reading is not.
+/// The lowest reading accepted. The part measures down to −40 °C, and the
+/// floor sits 15 °C under that so a valid reading near the limit is kept
+/// while a glitched word that decodes far below it is refused.
 const MIN_TEMPERATURE: Temperature = Temperature::from_millicelsius(-55_000);
+/// The highest reading accepted. It sits above the positive full scale of
+/// the register, so every hot word is kept: a part past the 125 °C it
+/// measures is on a board that is too hot, and the thermal task must see it.
 const MAX_TEMPERATURE: Temperature = Temperature::from_millicelsius(150_000);
+
+/// The word a bus reads when the part acknowledges and then drives no data
+/// bit, because an idle data line is pulled high. The part never sends it,
+/// as it holds the low four bits of the register at zero, and it would
+/// decode to a reading just under 0 °C that hides a dead sensor.
+const UNDRIVEN_WORD: [u8; 2] = [0xFF; 2];
 
 /// LSB is 0.0625 °C = 62.5 m°C, encoded as 125/2 to stay in integer math.
 const MILLICELSIUS_NUMERATOR: i32 = 125;
@@ -89,6 +98,9 @@ impl Tmp102 {
         i2c.write_read(self.address, &[REG_TEMPERATURE], &mut buffer)
             .await
             .map_err(Error::I2c)?;
+        if buffer == UNDRIVEN_WORD {
+            return Err(Error::Undriven);
+        }
         let temperature: Temperature = RawTmp102(buffer).into();
         if !(MIN_TEMPERATURE..=MAX_TEMPERATURE).contains(&temperature) {
             return Err(Error::OutOfRange(temperature));
@@ -109,6 +121,8 @@ impl Tmp102 {
 pub enum Error<E> {
     I2c(E),
     OutOfRange(Temperature),
+    /// Every bit read as one, so no part drove the bus.
+    Undriven,
 }
 
 /// The 16-bit big-endian temperature register as read from the bus.

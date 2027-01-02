@@ -81,11 +81,6 @@ pub const ENCODE_BUFFER_BYTES: usize = 512;
 const CONFIGURE_MAP: &[u8] =
     br#"{"version-rolling.mask":"1fffe000","version-rolling.min-bit-count":2}"#;
 
-/// Bytes reserved for the `result` slice copied out of a handshake
-/// response. Public pools' configure and subscribe results stay well
-/// under this bound.
-const HANDSHAKE_RESULT_BYTES: usize = 256;
-
 /// Stratum V1 protocol adapter.
 ///
 /// Owns the wire buffer, decode scratch, and persistent session
@@ -241,7 +236,9 @@ impl MiningClient for StratumV1Client<'_> {
     /// Encode a `mining.submit` request into the outbound slot.
     /// Returns `Err(Error::UnknownJobId)` if `share.id` no longer
     /// has a wire-form mapping (the `JobId` ring rotated past it),
-    /// `Err(Error::Busy)` if the outbound slot is busy.
+    /// `Err(Error::Busy)` if the outbound slot is busy,
+    /// `Err(Error::Adapter)` if `share.extranonce_2` is longer than
+    /// [`MAX_EXTRANONCE_2`].
     /// The next `drive()` flushes the encoded bytes.
     fn submit(&mut self, share: &Share<'_>) -> Result<(), Error> {
         if let V1State::Rejected(cause) = self.state {
@@ -262,6 +259,17 @@ impl MiningClient for StratumV1Client<'_> {
             .push_str(wire_borrow)
             .map_err(|_| Error::Adapter)?;
 
+        // A cut `extranonce_2` is a share the pool refuses, so a longer
+        // one ends here, before the request takes an id.
+        if share.extranonce_2.len() > MAX_EXTRANONCE_2 {
+            return Err(Error::Adapter);
+        }
+        let mut extranonce_2_hex = String::<{ MAX_EXTRANONCE_2 * 2 }>::new();
+        for byte in share.extranonce_2 {
+            // The guard above holds the hex to the capacity.
+            let _ = write!(&mut extranonce_2_hex, "{byte:02x}");
+        }
+
         let pool_difficulty =
             mining_protocol::difficulty::Target::from_le_array(self.session.target)
                 .difficulty()
@@ -271,10 +279,6 @@ impl MiningClient for StratumV1Client<'_> {
             .pending
             .register(PendingRequestKind::Submit { pool_difficulty });
 
-        let mut extranonce_2_hex = String::<{ crate::scratch::MAX_EXTRANONCE_1 * 2 }>::new();
-        for byte in share.extranonce_2 {
-            let _ = write!(&mut extranonce_2_hex, "{byte:02x}");
-        }
         let mut ntime_hex = String::<8>::new();
         let _ = write!(&mut ntime_hex, "{:08x}", share.ntime);
         let mut nonce_hex = String::<8>::new();
@@ -413,19 +417,18 @@ impl MiningClient for StratumV1Client<'_> {
                     visitor.visit_session_update(SessionUpdate::SetVersionMask(set_mask.mask));
                 }
                 Rpc::Notification(Notification::SetExtranonce(set_extranonce)) => {
-                    if usize::from(set_extranonce.extra_nonce_2_size) > MAX_EXTRANONCE_2 {
+                    if let Err(cause) = self.session.set_extranonce(
+                        set_extranonce.extra_nonce_1,
+                        set_extranonce.extra_nonce_2_size,
+                    ) {
+                        // The pool checks every later share against the
+                        // new extranonce, so the session ends here.
                         warn!(
-                            "stratum-v1: set-extranonce en2_size={} > MAX_EXTRANONCE_2={}; ending session",
-                            set_extranonce.extra_nonce_2_size, MAX_EXTRANONCE_2,
+                            "stratum-v1: the client cannot use the extranonce of set-extranonce, extranonce_1={} extranonce_2_size={}. The session stops.",
+                            set_extranonce.extra_nonce_1, set_extranonce.extra_nonce_2_size,
                         );
-                        self.state = V1State::Rejected(SessionRejection::ExtranonceTooLarge);
-                    } else if self
-                        .session
-                        .store_extranonce_1(set_extranonce.extra_nonce_1)
-                        && set_extranonce.extra_nonce_2_size as usize
-                            <= crate::scratch::MAX_EXTRANONCE_1
-                    {
-                        self.session.extranonce_2_size = set_extranonce.extra_nonce_2_size;
+                        self.state = V1State::Rejected(cause);
+                    } else {
                         let prefix = &self.session.extranonce_1[..self.session.extranonce_1_len];
                         let mut prefix_hex = [0u8; crate::scratch::MAX_EXTRANONCE_1 * 2];
                         let prefix_hex_len = prefix.len() * 2;
@@ -724,25 +727,19 @@ fn dispatch_response<V: MiningClientVisitor>(
                     return Some(SessionRejection::SubscribeRefused);
                 }
             };
-            // Copy the result slice out so we can re-parse it
-            // without holding the wire-buffer borrow.
-            let mut buffer = [0u8; HANDSHAKE_RESULT_BYTES];
-            let len = result.len().min(buffer.len());
-            buffer[..len].copy_from_slice(&result[..len]);
-            let Ok(parsed) = parse_subscribe_result(&buffer[..len]) else {
-                return None;
-            };
-            if usize::from(parsed.2) > MAX_EXTRANONCE_2 {
+            let Ok(parsed) = parse_subscribe_result(result) else {
                 warn!(
-                    "stratum-v1: subscribe en2_size={} > MAX_EXTRANONCE_2={}; ending session",
-                    parsed.2, MAX_EXTRANONCE_2,
+                    "stratum-v1: the client cannot read the subscribe result. The session stops."
                 );
-                return Some(SessionRejection::ExtranonceTooLarge);
+                return Some(SessionRejection::SubscribeRefused);
+            };
+            if let Err(cause) = session.set_extranonce(parsed.1, parsed.2) {
+                warn!(
+                    "stratum-v1: the client cannot use the extranonce of the subscribe result, extranonce_1={} extranonce_2_size={}. The session stops.",
+                    parsed.1, parsed.2,
+                );
+                return Some(cause);
             }
-            if !session.store_extranonce_1(parsed.1) {
-                return None;
-            }
-            session.extranonce_2_size = parsed.2;
             let prefix = &session.extranonce_1[..session.extranonce_1_len];
             let mut prefix_hex = [0u8; crate::scratch::MAX_EXTRANONCE_1 * 2];
             let prefix_hex_len = prefix.len() * 2;

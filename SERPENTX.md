@@ -7,7 +7,7 @@ It is distributed under the same licence, the GNU General Public License
 version 3 or later; see `COPYING`. Every Braiins copyright notice is kept.
 Files added here carry a SerpentX copyright notice under the same licence.
 
-The changes were made in December 2026. None of them changes the main
+The changes were made in December 2026 and January 2027. None of them changes the main
 configuration record, which keeps the upstream schema. Their settings sit under storage keys of their
 own (0x40, 0x42, 0x43 and 0x44), so stock firmware can be flashed back over the web
 UI or USB without losing pools, tuning or network settings. Stock firmware
@@ -199,6 +199,29 @@ This build's own factory reset clears them.
    - Code: `ubos/ubos-webui/web/lib/split.ts`,
      `ubos/ubos-webui/web/components/{ConfigPools,Dashboard}.tsx`.
 
+12. **Fixes taken from Braiins.** These are Braiins' own work, written by
+    Martin Hrůza and Jan Krejčí for `forge-micro` after the release this
+    tree branched from. They are copied here with their tests. Only small
+    parts were adapted to fit this older base.
+   - A reply to a `.local` name lookup no longer holds up the rest of the
+     board, and the name is announced twice, as the standard asks
+     (`89ae45d2`, `6672183a`).
+   - The automatic fan control starts clean after the fan was held at a
+     fixed speed (`5fd37e09`).
+   - A regulator that fails to start has its power switched off, where it
+     used to stay enabled (`148422fe`, `e3598382`, `8526d4bb`).
+   - A dead temperature sensor is reported as a fault. It used to read as a
+     cold board, with the fan at its minimum (`8ca417e1`, `3ea4b2c2`,
+     `502f465e`, `7f3dea9f`, `5379ae65`).
+   - Stratum V1 reads long subscribe replies in full, never sends a share cut
+     short, and ends a session whose extranonce it cannot use (`b4a5030d`,
+     `bc095fbc`, `1fc2fb8f`, `d96fcbaa`).
+   - A lost IP address is logged and no longer shown as current
+     (`09464325`).
+   - Code: `ubos/ubos-mdns`, `ubos/ubos-cooling`, `ubos/ubos-psu/src/gated.rs`,
+     `ubos/ubos-temperature`, `ubos/stratum-v1`,
+     `ubos/mining-protocol/src/error.rs`, `ubos/ubos-net`.
+
 Per-chip clock trims were tried and removed before release. The reason given
 at the time was that the four chips sit in four series voltage domains. That
 was wrong: the board is one parallel domain (`num_voltage_domains: 1`), so
@@ -231,6 +254,17 @@ and `src/tests/hashing.rs` (share difficulty), `ubos/ubos-webui/web/app.tsx`,
 `ubos/ubos-mining/src/{scheduler,serial}.rs`,
 `ubos/ubos-mining/src/tests/scheduler.rs`, `ubos/ubos-config/src/pool.rs`,
 `ubos/ubos-firmware/src/stratum.rs`.
+
+Also modified, for item 12: `docs/NET_ADDRESS_OWNERSHIP.md`,
+`ubos/mining-protocol/src/error.rs`, `ubos/stratum-v1/src/{client,state}.rs`,
+`ubos/stratum-v1/src/tests/client.rs`, `ubos/ubos-cooling/src/{lib,pid}.rs`,
+`ubos/ubos-cooling/src/tests/pid.rs`, `ubos/ubos-mdns/Cargo.toml`,
+`ubos/ubos-mdns/src/responder.rs`, `ubos/ubos-net/src/{lib,net}.rs`,
+`ubos/ubos-psu/src/gated.rs`, `ubos/ubos-temperature/Cargo.toml`,
+`ubos/ubos-temperature/src/{lib,lm75a,tmp102}.rs` and
+`ubos/ubos-temperature/src/tests/{lib,lm75a,tmp102}.rs`. The new files
+`ubos/ubos-net/src/tests/net.rs` and `ubos/ubos-psu/src/tests/gated.rs` are
+Braiins' and keep their notice.
 
 ## Building
 

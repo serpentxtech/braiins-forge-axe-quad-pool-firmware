@@ -38,6 +38,9 @@ critical-section = { workspace = true, features = ["std"] }
 # The tests of the sources take the handle of the readings, which a
 # process gives out once, so each runs in a process of its own.
 rusty-fork       = { workspace = true }
+# The bus tests script the register reads and check that the driver makes
+# exactly those, in that order.
+embedded-hal-mock = { version = "0.11", default-features = false, features = ["embedded-hal-async", "eh1"] }
 
 [package.metadata.cargo-shear]
 ignored = ["defmt"]

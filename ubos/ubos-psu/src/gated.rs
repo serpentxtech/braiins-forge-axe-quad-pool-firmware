@@ -34,6 +34,10 @@ use ubos_core::units::{Power, Voltage};
 
 use crate::{Error, ModelString, Psu, StatusFlags, VoltageSource};
 
+#[cfg(test)]
+#[path = "tests/gated.rs"]
+mod tests;
+
 /// One GPIO line reached through `&self`. `Psu` methods take `&self`, but
 /// the pin traits take `&mut self`, so the pin sits in a `RefCell`. The
 /// `NoopRawMutex` wrapper excludes nothing; it is what lets the cell live
@@ -59,9 +63,9 @@ pub enum InnerGate {
 /// `enable` sends the inner heartbeat, raises the enable lines in array
 /// order, waits `settle` if set, then samples `power_good` if present
 /// and logs a warning when it reads low. `disable` and `terminate` drop
-/// the lines in reverse order. `inner_gate` says whether the inner
-/// device's own [`Psu::enable`] and [`Psu::disable`] are part of the
-/// sequence.
+/// the lines in reverse order, and so does an `enable` whose inner
+/// [`Psu::enable`] fails. `inner_gate` says whether the inner device's
+/// own [`Psu::enable`] and [`Psu::disable`] are part of the sequence.
 pub struct GatedPsu<D, EN, PG, const N: usize> {
     inner: D,
     enables: [PinCell<EN>; N],
@@ -94,6 +98,16 @@ where
             inner_gate,
         }
     }
+
+    /// Drop the enable lines in reverse of the order `enable` raises them
+    /// in, so the stage that came up last goes down first.
+    fn drop_lines(&self) {
+        for line in self.enables.iter().rev() {
+            line.lock(|pin| {
+                let _ = pin.borrow_mut().set_low();
+            });
+        }
+    }
 }
 
 impl<D, EN, PG, const N: usize> Psu for GatedPsu<D, EN, PG, N>
@@ -117,8 +131,15 @@ where
                 let _ = pin.borrow_mut().set_high();
             });
         }
-        if self.inner_gate == InnerGate::DriveOperation {
-            self.inner.enable().await?;
+        // A supply that refused the on command is left as `disable` leaves
+        // it, because the caller takes the error as a rail that is off. The
+        // off command goes out too, because an on command whose answer was
+        // lost has landed.
+        if self.inner_gate == InnerGate::DriveOperation
+            && let Err(error) = self.inner.enable().await
+        {
+            let _ = self.disable().await;
+            return Err(error);
         }
         if let Some(settle) = self.settle {
             Timer::after(settle).await;
@@ -141,11 +162,7 @@ where
         } else {
             Ok(())
         };
-        for line in self.enables.iter().rev() {
-            line.lock(|pin| {
-                let _ = pin.borrow_mut().set_low();
-            });
-        }
+        self.drop_lines();
         result
     }
 
@@ -197,11 +214,7 @@ where
         if self.inner_gate == InnerGate::DriveOperation {
             let _ = self.inner.disable().await;
         }
-        for line in self.enables.iter().rev() {
-            line.lock(|pin| {
-                let _ = pin.borrow_mut().set_low();
-            });
-        }
+        self.drop_lines();
         self.inner.terminate().await;
     }
 }
